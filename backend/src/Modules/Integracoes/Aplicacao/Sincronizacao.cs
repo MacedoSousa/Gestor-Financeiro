@@ -47,7 +47,10 @@ internal sealed partial class Sincronizacao(
     internal const int DiasDaJanela = 10;
 
     /// <summary>O que uma conta (ou cartão) rendeu na importação.</summary>
-    private sealed record Importada(int Novos, int Atualizados);
+    private sealed record Importada(int Novos, int Atualizados, DateOnly Janela);
+
+    /// <summary>O reconhecimento olha uns dias antes da janela importada: o outro lado pode ter chegado antes (outro item).</summary>
+    internal const int DiasAntesDoReconhecimento = 5;
 
     public async Task<ResultadoDaSincronizacao> SincronizarAsync(Guid itemId, CancellationToken ct)
     {
@@ -107,6 +110,7 @@ internal sealed partial class Sincronizacao(
             .ToListAsync(ct);
 
         int sincronizadas = 0, comFalha = 0, novos = 0, atualizados = 0;
+        DateOnly? desdeDoReconhecimento = null;
         foreach (var vinculo in vinculos)
         {
             // Conta que não existe (ou ainda não é ligada: nascimento pela metade) ou arquivada não é lida (decisão 7).
@@ -114,6 +118,7 @@ internal sealed partial class Sincronizacao(
             try
             {
                 var r = await ImportarAsync(a, leitura!, vinculo.Id, conta, hoje, atualizado, ct);
+                desdeDoReconhecimento = desdeDoReconhecimento is { } d && d < r.Janela ? d : r.Janela;
                 sincronizadas++;
                 novos += r.Novos;
                 atualizados += r.Atualizados;
@@ -124,6 +129,21 @@ internal sealed partial class Sincronizacao(
                 db.ChangeTracker.Clear();
                 comFalha++;
                 ContaFalhou(log, a.Chaves.Slot, vinculo.Id, e is ErroDaPluggy p ? p.Status : 0, e.GetType().Name);
+            }
+        }
+
+        // Reconhecimento (Tarefa 6.2), por casal: transferência entre contas ligadas (de qualquer item), pagamento de fatura,
+        // aplicação e resgate. Antes da conferência dos investimentos, que olha o que ficou em "A conferir".
+        if (sincronizadas > 0)
+        {
+            try
+            {
+                await importacao.ReconhecerMovimentosAsync(desdeDoReconhecimento!.Value.AddDays(-DiasAntesDoReconhecimento), ct);
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                db.ChangeTracker.Clear();
+                ReconhecimentoFalhou(log, a.Chaves.Slot, a.Item.Id, e.GetType().Name);
             }
         }
 
@@ -186,7 +206,7 @@ internal sealed partial class Sincronizacao(
 
         vinculo.RegistrarImportacao(historico, hoje);
         await db.SaveChangesAsync(ct);
-        return new Importada(resumo.Criados, resumo.Atualizados);
+        return new Importada(resumo.Criados, resumo.Atualizados, janela);
     }
 
     /// <summary>
@@ -218,6 +238,11 @@ internal sealed partial class Sincronizacao(
             var ap = doBanco.GetValueOrDefault(v.IdExterno);
             v.RegistrarValorNoBanco(ap?.SaldoCentavos, ap?.Situacao ?? SituacaoDaAplicacao.Desconhecida);
         }
+
+        // Aplicação ou resgate deste item ainda em "A conferir" segura o rendimento dos grupos deste item (decisão 3).
+        var contasDoItem = await db.Vinculos.AsNoTracking()
+            .Where(v => v.ItemId == a.Item.Id && v.Tipo == TipoDeVinculo.Conta && v.ContaId != null).Select(v => v.ContaId!.Value).ToListAsync(ct);
+        var segurado = contasDoItem.Count > 0 && await importacao.TemMovimentoAConferirAsync(contasDoItem, ct);
 
         var grupos = desteItem.Select(v => v.ContaId!.Value).Distinct().ToList();
         var deOutrosItems = await db.Vinculos
@@ -256,8 +281,30 @@ internal sealed partial class Sincronizacao(
                         arquivado = true;
                     }
                     GrupoRefeito(log, grupo.Id, arquivado);
+                    foreach (var m in lista) m.MarcarNoSaldoInicial(m.SituacaoBanco == SituacaoDaAplicacao.Ativa && m.ValorBancoCentavos is not null);
                 }
                 foreach (var m in lista) m.SaldoInicialRefeito();
+            }
+
+            var refazendo = lista.Any(m => m.RefazerSaldoInicial);
+            // D21, E6: aplicação ativa com valor que ficou fora do saldo inicial (nasceu sem valor, pendente ou desconhecida)
+            // ajusta o saldo inicial (pelo Contas, auditado, na trava da conta) e nunca vira rendimento.
+            var novas = lista.Where(m => m.SituacaoBanco == SituacaoDaAplicacao.Ativa && m.ValorBancoCentavos is not null && !m.NoSaldoInicial).ToList();
+            if (!refazendo && !arquivado && novas.Count > 0)
+            {
+                var soma = novas.Sum(m => m.ValorBancoCentavos!.Value);
+                await contasLigadas.DefinirSaldoInicialAsync(grupo.Id, grupo.SaldoInicialCentavos + soma, grupo.SaldoInicialEm, ct);
+                saldoDoSistema += soma;
+                foreach (var m in novas) m.MarcarNoSaldoInicial(true);
+                SaldoInicialAjustado(log, grupo.Id);
+            }
+
+            // Rendimento (Tarefa 6.3): sem aplicação ou resgate deste item a conferir (decisão 3), a diferença vira rendimento ou
+            // "A conferir" no Lancamentos, na trava da conta; a conferência lê o saldo depois de lançar (D21).
+            if (!refazendo && !arquivado && !segurado && valor is { } doBancoHoje)
+            {
+                await importacao.RegistrarSaldoDoBancoAsync(grupo.Id, hoje, doBancoHoje, ct);
+                saldoDoSistema = (await saldos.SaldosAsync(hoje, ct)).FirstOrDefault(x => x.ContaId == grupo.Id)?.SaldoCentavos ?? saldoDoSistema;
             }
 
             foreach (var m in lista) m.ConferirGrupo(!arquivado && valor is { } v ? v - saldoDoSistema : null);
@@ -344,6 +391,12 @@ internal sealed partial class Sincronizacao(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Sincronização: a conta do vínculo {Vinculo} falhou (slot {Slot}, status {Status}, {Tipo}).")]
     private static partial void ContaFalhou(ILogger logger, int slot, Guid vinculo, int status, string tipo);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Sincronização: o reconhecimento de transferências do item {Item} falhou (slot {Slot}, {Tipo}).")]
+    private static partial void ReconhecimentoFalhou(ILogger logger, int slot, Guid item, string tipo);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Sincronização: o saldo inicial do grupo {Conta} recebeu o primeiro valor de aplicação (D21).")]
+    private static partial void SaldoInicialAjustado(ILogger logger, Guid conta);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Sincronização: a conferência dos investimentos do item {Item} falhou (slot {Slot}, {Tipo}).")]
     private static partial void InvestimentosFalharam(ILogger logger, int slot, Guid item, string tipo);

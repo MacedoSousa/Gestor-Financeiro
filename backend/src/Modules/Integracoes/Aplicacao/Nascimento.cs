@@ -217,6 +217,9 @@ internal sealed class Nascimento(
                 }
                 else if (vinculo.ContaId is null) vinculo.DefinirConta(contaId);
                 else if (vinculo.ContaId != contaId) vinculo.TrocarConta(vinculo.ContaId, contaId); // só pendente chega aqui
+                // D21, E6: só a ativa com valor entra no saldo inicial; a outra, quando aparecer ativa com valor, o ajusta.
+                var doBancoAgora = doBanco[m.IdExterno!];
+                vinculo.MarcarNoSaldoInicial(doBancoAgora.Ativa && doBancoAgora.SaldoCentavos is not null);
                 doGrupo.Add(vinculo.Id);
             }
 

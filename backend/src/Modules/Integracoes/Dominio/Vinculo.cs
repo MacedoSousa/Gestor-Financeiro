@@ -50,6 +50,16 @@ internal sealed class Vinculo : Entidade, ICasalScoped
     /// <summary>Grupo nascido antes da regra "só ACTIVE": a próxima sincronização refaz o saldo inicial dele (D22, V0019).</summary>
     public bool RefazerSaldoInicial { get; private set; }
 
+    /// <summary>Só aplicação: o valor dela já está no saldo inicial do grupo (D21, E6). Falso: o primeiro valor ajusta o saldo inicial.</summary>
+    public bool NoSaldoInicial { get; private set; }
+
+    /// <summary>O valor da aplicação entrou (ou não) no saldo inicial do grupo: no nascimento, na correção da D22 ou no ajuste da D21.</summary>
+    public void MarcarNoSaldoInicial(bool entrou)
+    {
+        if (Tipo != TipoDeVinculo.Investimento) throw new InvalidOperationException("Só aplicação entra no saldo inicial do grupo.");
+        NoSaldoInicial = entrou;
+    }
+
     private Vinculo() { }
 
     public static Vinculo Criar(Guid casalId, Guid itemId, string tipo, string idExterno, Guid? contaId, byte[]? identidadeHmac)
