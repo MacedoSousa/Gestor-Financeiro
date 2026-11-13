@@ -1452,6 +1452,8 @@ export interface components {
             revisao: string;
             /** @default CONFIRMADA */
             confirmacao: string;
+            /** @default false */
+            entreContas: boolean;
         };
         MembroDto: {
             /** Format: uuid */

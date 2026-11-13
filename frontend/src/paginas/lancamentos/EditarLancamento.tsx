@@ -19,6 +19,7 @@ import {
   ehEstorno,
   exigeEscolhaDeCategoria,
   type TipoDeEntrada,
+  fimDaNotaDoImportado,
 } from "../../lib/lancamentos";
 import { Alerta, Campo, CampoSelecao } from "../Campo";
 
@@ -179,9 +180,7 @@ export function EditarLancamento({
             ? ", ainda a confirmar no banco"
             : ""}
           . Aqui você escolhe a categoria e, se quiser, a descrição
-          {l.revisao === "A_REVISAR"
-            ? "; salvar marca como revisado e o lançamento passa a contar no orçamento"
-            : ""}
+          {fimDaNotaDoImportado(l)}
           .
           {apagavel
             ? " Se ele repete um lançamento que veio do banco, apague."

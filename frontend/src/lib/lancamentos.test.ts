@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Conta } from "../api/contas";
 import type { Categoria, Lancamento } from "../api/lancamentos";
-import { avisaAporteEmDobro, categoriasDoTipo, contasParaLancar, edicaoEmContaLigada, ehEstorno, exigeEscolhaDeCategoria } from "./lancamentos";
+import { avisaAporteEmDobro, categoriasDoTipo, contasParaLancar, edicaoEmContaLigada, ehEstorno, exigeEscolhaDeCategoria, fimDaNotaDoImportado } from "./lancamentos";
 
 const cat = (id: string, tipo: string, papel: string | null = null, arquivada = false): Categoria => ({ id, nome: id, tipo, arquivada, papel });
 const conta = (tipo: string) => ({ id: "c", apelido: "c", tipo }) as Conta;
@@ -86,5 +86,21 @@ describe("exigeEscolhaDeCategoria (testador da E4, achado 2)", () => {
   it("com sugestão ou já revisado, a categoria atual vale", () => {
     expect(exigeEscolhaDeCategoria({ ...base, categoria: { id: "m", nome: "Mercado", arquivada: false } })).toBe(false);
     expect(exigeEscolhaDeCategoria({ ...base, revisao: "REVISADA" })).toBe(false);
+  });
+});
+
+describe("nota do importado no editor (E6, item 2)", () => {
+  it("a revisar comum: salvar passa a contar no orçamento", () => {
+    expect(fimDaNotaDoImportado({ revisao: "A_REVISAR", entreContas: false })).toBe(
+      "; salvar marca como revisado e o lançamento passa a contar no orçamento",
+    );
+    expect(fimDaNotaDoImportado({ revisao: "REVISADA", entreContas: false })).toBe("");
+  });
+
+  it("fatura, transferência e investimento: nunca diz que passa a contar no orçamento (D23)", () => {
+    for (const revisao of ["A_REVISAR", "REVISADA"])
+      expect(fimDaNotaDoImportado({ revisao, entreContas: true })).toBe(
+        ". Pagamento de fatura e transferência entre as contas de vocês não entram no orçamento",
+      );
   });
 });
