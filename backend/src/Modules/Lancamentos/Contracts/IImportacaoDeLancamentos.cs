@@ -50,4 +50,22 @@ public interface IImportacaoDeLancamentos
     /// <exception cref="ArgumentException">Uma linha do lote é inválida (nada foi gravado).</exception>
     Task<ResumoDaImportacao> ImportarAsync(Guid contaId, DateOnly desde, IReadOnlyList<LancamentoImportado> lote, bool apagarAusentes,
         CancellationToken ct);
+
+    /// <summary>
+    /// Reconhecimento (Tarefa 6.2), depois de importar: entre as contas ligadas do casal (de qualquer item), pareia como
+    /// transferência a saída e a entrada do mesmo valor, até 1 dia útil, com par único (pagamento de fatura: corrente para o
+    /// cartão). Pagamento de fatura e mesma titularidade sem par único vão para "A conferir" (sem par, só depois de 2 dias
+    /// úteis); aplicação e resgate na corrente também (D12). Item sem par que ganha par é resolvido sozinho.
+    /// </summary>
+    Task ReconhecerMovimentosAsync(DateOnly desde, CancellationToken ct);
+
+    /// <summary>
+    /// Rendimento automático do grupo (Tarefa 6.3, D12): diferença = saldo do banco − saldo do sistema no dia. Positiva vira
+    /// receita "Rendimentos" do sistema (rendimento:conta:dia, somada se já existe no dia); negativa vai para "A conferir"
+    /// (diferenca:conta:dia em que abriu, atualizada enquanto aberta) e nunca vira rendimento. Sob a trava da conta.
+    /// </summary>
+    Task RegistrarSaldoDoBancoAsync(Guid contaId, DateOnly dia, long saldoDoBancoCentavos, CancellationToken ct);
+
+    /// <summary>Há aplicação ou resgate aberto em "A conferir" numa dessas contas (segura o rendimento, decisão 3).</summary>
+    Task<bool> TemMovimentoAConferirAsync(IReadOnlyCollection<Guid> contasIds, CancellationToken ct);
 }
