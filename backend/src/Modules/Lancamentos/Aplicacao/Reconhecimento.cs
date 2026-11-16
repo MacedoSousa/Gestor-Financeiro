@@ -43,7 +43,7 @@ internal sealed class Reconhecimento(LancamentosDbContext db, IUsuarioAtual atua
                 .Select(i => i.TransacaoId!.Value).ToHashSet();
             var linhas = (await db.Transacoes
                     .Where(t => t.Origem == OrigemDaTransacao.OpenFinance && t.Natureza != NaturezaDaTransacao.Transferencia
-                                && t.Confirmacao == ConfirmacaoDaTransacao.Confirmada && t.Data >= desde && ids.Contains(t.ContaId))
+                                && t.Confirmacao == ConfirmacaoDaTransacao.Confirmada && t.Parcela == null && t.Data >= desde && ids.Contains(t.ContaId))
                     .ToListAsync(ct))
                 .Where(t => (t.Revisao == RevisaoDaTransacao.ARevisar || CategoriasDoBanco.ReconhecidoNaProximaEtapa(t.CategoriaExterna))
                             && !decididas.Contains(t.Id))

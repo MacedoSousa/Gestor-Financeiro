@@ -68,8 +68,15 @@ internal sealed class RendimentoAutomatico(LancamentosDbContext db, IUsuarioAtua
     {
         var aberta = await db.ItensAConferir.FirstOrDefaultAsync(
             i => i.ContaId == contaId && i.Tipo == TipoDeItemAConferir.DiferencaNegativa && i.Estado == "ABERTO", ct);
-        if (aberta is not null) aberta.Atualizar(diferenca, dia);
-        else db.ItensAConferir.Add(ItemAConferir.Criar(casalId, TipoDeItemAConferir.DiferencaNegativa, ItemAConferir.ChaveDiferenca(contaId, dia),
+        if (aberta is not null)
+        {
+            aberta.Atualizar(diferenca, dia);
+            return;
+        }
+        // A do dia já foi resolvida (revisão da E6, achado 3): a nova ganha outra chave, nunca reabre a resolvida.
+        var doDia = ItemAConferir.ChaveDiferenca(contaId, dia);
+        var jaUsadas = await db.ItensAConferir.CountAsync(i => i.Chave == doDia || i.Chave.StartsWith(doDia + ":"), ct);
+        db.ItensAConferir.Add(ItemAConferir.Criar(casalId, TipoDeItemAConferir.DiferencaNegativa, ItemAConferir.ChaveDiferenca(contaId, dia, jaUsadas + 1),
             contaId, null, diferenca, dia));
     }
 

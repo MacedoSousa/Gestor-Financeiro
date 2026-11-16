@@ -67,6 +67,14 @@ public class SincronizacaoTests(PostgresFixture pg)
         return new Ctx(api, banco, pluggy, relogio, await api.ClienteLogadoAsync(ana), await api.ClienteLogadoAsync(bruno), ana, pasta);
     }
 
+    private static async Task ExecutarAsync(BancoDeTeste banco, string sql)
+    {
+        await using var db = new NpgsqlConnection(banco.ConexaoSuperusuario);
+        await db.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, db);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
     private static async Task<T> EscalarAsync<T>(BancoDeTeste banco, string sql)
     {
         await using var db = new NpgsqlConnection(banco.ConexaoSuperusuario);
@@ -735,6 +743,32 @@ public class SincronizacaoTests(PostgresFixture pg)
         Assert.Equal(2L, await EscalarAsync<long>(c.Banco, "SELECT count(*) FROM integracoes.vinculos WHERE tipo = 'INVESTIMENTO' AND no_saldo_inicial"));
         Assert.Equal(1L, await EscalarAsync<long>(c.Banco,
             $"SELECT count(*) FROM audit.eventos WHERE tabela = 'contas.contas' AND entidade_id = '{grupo}' AND acao = 'UPDATE' AND alteracoes ? 'saldo_inicial_centavos'"));
+    }
+
+    /// <summary>
+    /// Revisão da E6, achado 1: o Contas confirma o saldo inicial na conexão dele; se a sincronização cair depois disso, antes de
+    /// gravar a marca, a próxima não soma o valor de novo (o ajuste pendente é refeito com o mesmo alvo, absoluto).
+    /// </summary>
+    [Fact]
+    public async Task Ajuste_da_D21_que_cai_depois_do_Contas_nao_soma_duas_vezes()
+    {
+        await using var c = await IniciarAsync();
+        var (item, itemPluggy, grupo) = await NascerComGrupoAsync(c, valorDoSegundo: null);
+        await SincronizarOkAsync(c, item);
+        await ExecutarAsync(c.Banco,
+            "CREATE FUNCTION public.falha_sintetica() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN " +
+            "IF NEW.no_saldo_inicial AND NOT OLD.no_saldo_inicial THEN RAISE EXCEPTION 'falha sintetica'; END IF; RETURN NEW; END $$; " +
+            "CREATE TRIGGER falha_sintetica BEFORE UPDATE ON integracoes.vinculos FOR EACH ROW EXECUTE FUNCTION public.falha_sintetica();");
+        c.Pluggy.AtualizarInvestimento(itemPluggy, new InvestimentoPluggy("cdb-sintetico-2", "FIXED_INCOME", "CDB", "CDB 120%", 500_050));
+        await SincronizarOkAsync(c, item);
+        await ExecutarAsync(c.Banco, "DROP TRIGGER falha_sintetica ON integracoes.vinculos; DROP FUNCTION public.falha_sintetica();");
+
+        await SincronizarOkAsync(c, item);
+
+        Assert.Equal(2_500_050, await EscalarAsync<long>(c.Banco, $"SELECT saldo_inicial_centavos FROM contas.contas WHERE id = '{grupo}'"));
+        Assert.Equal(0L, await EscalarAsync<long>(c.Banco, $"SELECT count(*) FROM lancamentos.transacoes WHERE conta_id = '{grupo}'"));
+        Assert.Equal(0L, await EscalarAsync<long>(c.Banco, $"SELECT count(*) FROM lancamentos.itens_a_conferir WHERE conta_id = '{grupo}'"));
+        Assert.Equal(2L, await EscalarAsync<long>(c.Banco, "SELECT count(*) FROM integracoes.vinculos WHERE tipo = 'INVESTIMENTO' AND no_saldo_inicial"));
     }
 
     /// <summary>Decisão 3: aplicação ou resgate aberto em "A conferir" segura só o rendimento dos grupos do mesmo item.</summary>

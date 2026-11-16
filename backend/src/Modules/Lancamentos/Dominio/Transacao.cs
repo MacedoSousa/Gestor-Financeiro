@@ -233,13 +233,15 @@ internal sealed class Transacao : Entidade, ICasalScoped
         if (ValorCentavos <= 0) throw new InvalidOperationException("Rendimento fica positivo.");
     }
 
-    /// <summary>Ajuste de investimento (IR/IOF ou taxa) que já existe no dia: o valor passa a ser o novo (chave idempotente).</summary>
-    public void DefinirAjuste(long valorComSinal, Guid categoriaId)
+    /// <summary>
+    /// Ajuste de investimento (IR/IOF ou taxa) que já existe no dia: soma o de outro item resolvido (revisão da E6, achado 2;
+    /// como o rendimento, decisão de 18h58). Cada item só é resolvido uma vez, então somar não duplica.
+    /// </summary>
+    public void SomarAoAjuste(long valorComSinal)
     {
         if (Origem != OrigemDaTransacao.Sistema || Natureza != NaturezaDaTransacao.Despesa) throw new InvalidOperationException("Só ajuste do sistema.");
         if (valorComSinal >= 0) throw new ArgumentException("Ajuste é despesa.", nameof(valorComSinal));
-        ValorCentavos = valorComSinal;
-        CategoriaId = categoriaId;
+        ValorCentavos = checked(ValorCentavos + valorComSinal);
     }
 
     /// <summary>Lançamento criado pelo sistema em conta ligada (D12): rendimento, ajuste de investimento ou o lado de um par.</summary>

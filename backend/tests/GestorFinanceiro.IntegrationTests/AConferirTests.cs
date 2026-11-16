@@ -467,4 +467,120 @@ public class AConferirTests(PostgresFixture pg)
         Assert.True(await importacao.TemMovimentoAConferirAsync([c.Corrente], CancellationToken.None));
         Assert.False(await importacao.TemMovimentoAConferirAsync([c.OutraCorrente], CancellationToken.None));
     }
+
+    // ------------------------------------------------------------------ Revisão da E6 (revisor-seguranca, 16/11)
+
+    /// <summary>Achado 2: dois IR/IOF no mesmo dia se somam na mesma chave (como o rendimento); nenhum some.</summary>
+    [Fact]
+    public async Task Dois_IR_IOF_no_mesmo_dia_se_somam_e_nao_viram_rendimento()
+    {
+        await using var c = await IniciarAsync();
+        var casa = await CategoriaAsync(c.Cliente, "Casa e contas");
+        await SaldoDoBancoAsync(c, 990_000, "2026-11-04");
+        await SaldoDoBancoAsync(c, 995_000);
+        Assert.Equal(HttpStatusCode.NoContent, (await ResolverAsync(c, await ItemAsync(c), new { opcao = "IR_IOF_TAXA", categoriaId = casa })).StatusCode);
+        await SaldoDoBancoAsync(c, 993_000);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await ResolverAsync(c, await ItemAsync(c), new { opcao = "IR_IOF_TAXA", categoriaId = casa })).StatusCode);
+        await SaldoDoBancoAsync(c, 993_000);
+
+        Assert.Equal("1|-7000", await EscalarAsync<string>(c.Banco,
+            $"SELECT count(*) || '|' || sum(valor_centavos) FROM lancamentos.transacoes WHERE conta_id = '{c.Grupo}'"));
+        Assert.Equal("DIFERENCA_NEGATIVA|RESOLVIDO|IR_IOF_TAXA;DIFERENCA_NEGATIVA|RESOLVIDO|IR_IOF_TAXA", await ItensAsync(c));
+    }
+
+    /// <summary>Achado 2: o ajuste do dia tem uma categoria só; outra categoria no mesmo dia é recusada, sem lançar nada.</summary>
+    [Fact]
+    public async Task IR_IOF_do_mesmo_dia_em_outra_categoria_e_recusado()
+    {
+        await using var c = await IniciarAsync();
+        await SaldoDoBancoAsync(c, 990_000);
+        Assert.Equal(HttpStatusCode.NoContent, (await ResolverAsync(c, await ItemAsync(c),
+            new { opcao = "IR_IOF_TAXA", categoriaId = await CategoriaAsync(c.Cliente, "Casa e contas") })).StatusCode);
+        await SaldoDoBancoAsync(c, 988_000);
+
+        var r = await ResolverAsync(c, await ItemAsync(c), new { opcao = "IR_IOF_TAXA", categoriaId = await CategoriaAsync(c.Cliente, "Mercado") });
+
+        Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        Assert.Equal("O ajuste deste dia já está em outra categoria. Escolha a mesma.", (await JsonAsync(r)).GetProperty("title").GetString());
+        Assert.Equal(-10_000, await EscalarAsync<long>(c.Banco, $"SELECT sum(valor_centavos)::bigint FROM lancamentos.transacoes WHERE conta_id = '{c.Grupo}'"));
+    }
+
+    /// <summary>Achado 3: diferença negativa nova no dia de uma já resolvida abre outro item (antes, o índice único quebrava).</summary>
+    [Fact]
+    public async Task Diferenca_negativa_nova_no_dia_de_uma_resolvida_abre_outro_item()
+    {
+        await using var c = await IniciarAsync();
+        await SaldoDoBancoAsync(c, 990_000);
+        Assert.Equal(HttpStatusCode.NoContent, (await ResolverAsync(c, await ItemAsync(c),
+            new { opcao = "IR_IOF_TAXA", categoriaId = await CategoriaAsync(c.Cliente, "Casa e contas") })).StatusCode);
+
+        await SaldoDoBancoAsync(c, 988_000);
+
+        Assert.Equal("ABERTO|-2000", await EscalarAsync<string>(c.Banco,
+            "SELECT estado || '|' || valor_centavos FROM lancamentos.itens_a_conferir WHERE estado = 'ABERTO'"));
+        Assert.Equal(2L, await EscalarAsync<long>(c.Banco, "SELECT count(DISTINCT chave) FROM lancamentos.itens_a_conferir"));
+    }
+
+    /// <summary>Achado 4: parcela nunca é candidata a par (nem no reconhecimento nem em "A conferir"); nada quebra.</summary>
+    [Fact]
+    public async Task Parcela_nunca_entra_no_par()
+    {
+        await using var c = await IniciarAsync();
+        await ImportarAsync(c, c.Corrente, Linha("tx-fatura", -30_000, codigo: Fatura));
+        await ImportarAsync(c, c.Cartao, new LancamentoImportado("tx-estorno", new DateOnly(2026, 11, 3), 30_000, "ESTORNO PARCELADO", false, 1, 3, Fatura, null));
+
+        await ReconhecerAsync(c);
+
+        Assert.StartsWith("RECEITA|", await EstadoAsync(c, "tx-estorno"));
+        Assert.Equal("TRANSFERENCIA_SEM_PAR|ABERTO|-", await ItensAsync(c));
+        var r = await ResolverAsync(c, await ItemAsync(c), new { opcao = "TRANSFERENCIA", contaId = c.Cartao });
+        Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        Assert.Equal("O outro lado ainda não veio do banco nessa conta. Tente depois da próxima sincronização.",
+            (await JsonAsync(r)).GetProperty("title").GetString());
+    }
+
+    /// <summary>Achado 6: dois lados possíveis na conta escolhida dão 409, sem parear nenhum.</summary>
+    [Fact]
+    public async Task Dois_lados_possiveis_na_conta_escolhida_dao_409()
+    {
+        await using var c = await IniciarAsync();
+        await ImportarAsync(c, c.Corrente, Linha("tx-saida", -3_000, codigo: MesmaPessoa));
+        await ImportarAsync(c, c.Poupanca, Linha("tx-entrada-1", 3_000), Linha("tx-entrada-2", 3_000, "2026-11-04"));
+        await ReconhecerAsync(c);
+
+        var r = await ResolverAsync(c, await ItemAsync(c), new { opcao = "TRANSFERENCIA", contaId = c.Poupanca });
+
+        Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        Assert.Equal("Há mais de um lançamento que pode ser o outro lado nessa conta. Resolva pelo extrato.",
+            (await JsonAsync(r)).GetProperty("title").GetString());
+        Assert.Equal(0L, await EscalarAsync<long>(c.Banco, "SELECT count(*) FROM lancamentos.transacoes WHERE natureza = 'TRANSFERENCIA'"));
+    }
+
+    /// <summary>Achado 6: item de outro casal não aparece, não é resolvido (404) e não pareia com as linhas deste casal.</summary>
+    [Fact]
+    public async Task Item_e_linha_de_outro_casal_nao_aparecem_nem_sao_resolvidos_nem_pareiam()
+    {
+        await using var c = await IniciarAsync();
+        var outro = Guid.NewGuid();
+        var contaAlheia = Guid.NewGuid();
+        var linhaAlheia = Guid.NewGuid();
+        var itemAlheio = Guid.NewGuid();
+        await EscalarAsync<int>(c.Banco, $"INSERT INTO identidade.casais (id, nome_familia) VALUES ('{outro}', 'Outra Família') RETURNING 1");
+        await EscalarAsync<int>(c.Banco,
+            "INSERT INTO lancamentos.transacoes (id, casal_id, conta_id, data, valor_centavos, natureza, descricao_cifrada, origem, id_externo, revisao, categoria_externa) " +
+            $"VALUES ('{linhaAlheia}', '{outro}', '{contaAlheia}', '2026-11-03', 3000, 'RECEITA', '\\x01', 'OPEN_FINANCE', 'tx-alheia', 'A_REVISAR', '{MesmaPessoa}') RETURNING 1");
+        await EscalarAsync<int>(c.Banco,
+            "INSERT INTO lancamentos.itens_a_conferir (id, casal_id, tipo, chave, conta_id, transacao_id, valor_centavos, data) " +
+            $"VALUES ('{itemAlheio}', '{outro}', 'TRANSFERENCIA_SEM_PAR', 'sem-par:{linhaAlheia}', '{contaAlheia}', '{linhaAlheia}', 3000, '2026-11-03') RETURNING 1");
+        await ImportarAsync(c, c.Corrente, Linha("tx-saida", -3_000, codigo: MesmaPessoa));
+
+        await ReconhecerAsync(c);
+
+        Assert.Equal("DESPESA", (await EstadoAsync(c, "tx-saida")).Split('|')[0]);
+        var ids = (await JsonAsync(await c.Cliente.GetAsync("/api/v1/a-conferir"))).EnumerateArray().Select(i => i.GetProperty("id").GetGuid()).ToList();
+        Assert.DoesNotContain(itemAlheio, ids);
+        Assert.Equal(HttpStatusCode.NotFound, (await ResolverAsync(c, itemAlheio, new { opcao = "CIENTE" })).StatusCode);
+        Assert.Equal("ABERTO", await EscalarAsync<string>(c.Banco, $"SELECT estado FROM lancamentos.itens_a_conferir WHERE id = '{itemAlheio}'"));
+    }
 }

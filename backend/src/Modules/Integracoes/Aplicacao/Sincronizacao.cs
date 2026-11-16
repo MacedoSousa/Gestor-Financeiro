@@ -149,6 +149,7 @@ internal sealed partial class Sincronizacao(
 
         try
         {
+            await PedirAjustesDoSaldoInicialAsync(a, leitura!, ct);
             await ConferirInvestimentosAsync(a, leitura!, doCasal, hoje, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -215,6 +216,46 @@ internal sealed partial class Sincronizacao(
     /// sistema. Grupo arquivado, ou com aplicação de situação desconhecida, ou ativa sem valor, fica sem conferência. Nada é
     /// lançado: o rendimento entra no sistema na E6. Grupo marcado pela V0019 refaz o saldo inicial uma vez (D22).
     /// </summary>
+    /// <summary>
+    /// D21, primeira metade (revisão da E6, achados 1 e 5): na trava do casal, com o saldo inicial do grupo relido sob ela, grava
+    /// e confirma o alvo absoluto do saldo inicial nas aplicações ativas com valor que ainda estão fora dele. A conferência, a
+    /// seguir, pede esse alvo ao Contas e só então marca. Grupo com alvo pendente não ganha outro até concluir o primeiro.
+    /// </summary>
+    private async Task PedirAjustesDoSaldoInicialAsync(AcessoAoItem a, LeituraDoBanco leitura, CancellationToken ct)
+    {
+        db.ChangeTracker.Clear();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlAsync(
+            $"SELECT pg_advisory_xact_lock(hashtextextended('integracoes.casal:' || {a.Item.CasalId}::text, 0))", ct);
+        var desteItem = await db.Vinculos
+            .Where(v => v.ItemId == a.Item.Id && v.Tipo == TipoDeVinculo.Investimento && v.ContaId != null)
+            .ToListAsync(ct);
+        if (desteItem.Count == 0) return;
+        var doBanco = leitura.Aplicacoes.GroupBy(ap => ap.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        foreach (var v in desteItem)
+        {
+            var ap = doBanco.GetValueOrDefault(v.IdExterno);
+            v.RegistrarValorNoBanco(ap?.SaldoCentavos, ap?.Situacao ?? SituacaoDaAplicacao.Desconhecida);
+        }
+        var grupos = desteItem.Select(v => v.ContaId!.Value).Distinct().ToList();
+        var deOutrosItems = await db.Vinculos
+            .Where(v => v.ItemId != a.Item.Id && v.Tipo == TipoDeVinculo.Investimento && v.ContaId != null && grupos.Contains(v.ContaId.Value))
+            .ToListAsync(ct);
+        foreach (var membros in desteItem.Concat(deOutrosItems).GroupBy(v => v.ContaId!.Value))
+        {
+            var lista = membros.ToList();
+            if (lista.Any(m => m.RefazerSaldoInicial || m.SaldoInicialAlvoCentavos is not null)) continue;
+            var novas = lista.Where(m => m.SituacaoBanco == SituacaoDaAplicacao.Ativa && m.ValorBancoCentavos is not null && !m.NoSaldoInicial).ToList();
+            if (novas.Count == 0) continue;
+            // Relido sob a trava do casal: outro item do mesmo grupo que ajustou antes já está somado (achado 5).
+            if (await contas.ObterAsync(membros.Key, ct) is not { Ligada: true, Arquivada: false } grupo) continue;
+            var alvo = checked(grupo.SaldoInicialCentavos + novas.Sum(m => m.ValorBancoCentavos!.Value));
+            foreach (var m in novas) m.PedirAjusteDoSaldoInicial(alvo);
+        }
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+    }
+
     private async Task ConferirInvestimentosAsync(AcessoAoItem a, LeituraDoBanco leitura, IReadOnlyDictionary<Guid, ContaResumo> doCasal,
         DateOnly hoje, CancellationToken ct)
     {
@@ -288,14 +329,16 @@ internal sealed partial class Sincronizacao(
 
             var refazendo = lista.Any(m => m.RefazerSaldoInicial);
             // D21, E6: aplicação ativa com valor que ficou fora do saldo inicial (nasceu sem valor, pendente ou desconhecida)
-            // ajusta o saldo inicial (pelo Contas, auditado, na trava da conta) e nunca vira rendimento.
-            var novas = lista.Where(m => m.SituacaoBanco == SituacaoDaAplicacao.Ativa && m.ValorBancoCentavos is not null && !m.NoSaldoInicial).ToList();
-            if (!refazendo && !arquivado && novas.Count > 0)
+            // ajusta o saldo inicial (pelo Contas, auditado, na trava da conta) e nunca vira rendimento. O alvo é absoluto e já
+            // foi gravado (PedirAjustesDoSaldoInicialAsync): se esta transação cair, a próxima pede o mesmo valor, sem somar.
+            var pedidas = lista.Where(m => m.SaldoInicialAlvoCentavos is not null).ToList();
+            if (!refazendo && !arquivado && pedidas.Count > 0)
             {
-                var soma = novas.Sum(m => m.ValorBancoCentavos!.Value);
-                await contasLigadas.DefinirSaldoInicialAsync(grupo.Id, grupo.SaldoInicialCentavos + soma, grupo.SaldoInicialEm, ct);
-                saldoDoSistema += soma;
-                foreach (var m in novas) m.MarcarNoSaldoInicial(true);
+                var alvo = pedidas[0].SaldoInicialAlvoCentavos!.Value;
+                var antes = (await contas.ObterAsync(grupo.Id, ct))?.SaldoInicialCentavos ?? grupo.SaldoInicialCentavos;
+                await contasLigadas.DefinirSaldoInicialAsync(grupo.Id, alvo, grupo.SaldoInicialEm, ct);
+                saldoDoSistema += alvo - antes;
+                foreach (var m in pedidas) m.MarcarNoSaldoInicial(true);
                 SaldoInicialAjustado(log, grupo.Id);
             }
 

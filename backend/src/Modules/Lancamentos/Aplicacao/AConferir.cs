@@ -17,6 +17,7 @@ internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IC
 {
     internal const string TituloSemOutroLado = "O outro lado ainda não veio do banco nessa conta. Tente depois da próxima sincronização.";
     internal const string TituloOutroLadoAmbiguo = "Há mais de um lançamento que pode ser o outro lado nessa conta. Resolva pelo extrato.";
+    internal const string TituloAjusteEmOutraCategoria = "O ajuste deste dia já está em outra categoria. Escolha a mesma.";
     private const int DiasDoOutroLado = 5;
 
     internal static IReadOnlyList<string> Opcoes(ItemAConferir item) => item.Tipo switch
@@ -124,6 +125,7 @@ internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IC
 
         var outros = await db.Transacoes
             .Where(t => t.ContaId == destino.Id && t.Origem == OrigemDaTransacao.OpenFinance && t.Natureza != NaturezaDaTransacao.Transferencia
+                        && t.Parcela == null && t.Confirmacao == ConfirmacaoDaTransacao.Confirmada
                         && t.ValorCentavos == -linha.ValorCentavos && t.Data >= linha.Data.AddDays(-DiasDoOutroLado)
                         && t.Data <= linha.Data.AddDays(DiasDoOutroLado))
             .ToListAsync(ct);
@@ -147,6 +149,8 @@ internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IC
     {
         if (categoriaId is not { } id) return Invalido("categoriaId", "Escolha a categoria.");
         await TravaDeConta.TomarAsync(db, [item.ContaId], ct);
+        // O rendimento atualiza a diferença aberta só na trava da conta: relida aqui, o ajuste usa o valor e o dia de agora (nota 7).
+        await db.Entry(item).ReloadAsync(ct);
         await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended('lancamentos.categoria:' || {id}::text, 0))", ct);
         var categoria = await db.Categorias.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id, ct);
         if (categoria is null) return Invalido("categoriaId", "Categoria não encontrada.");
@@ -155,7 +159,12 @@ internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IC
 
         var chave = $"ajuste-investimento:{item.ContaId:D}:{item.Data:yyyy-MM-dd}";
         var existente = await db.Transacoes.FirstOrDefaultAsync(t => t.Origem == OrigemDaTransacao.Sistema && t.IdExterno == chave, ct);
-        if (existente is not null) existente.DefinirAjuste(item.ValorCentavos, id);
+        if (existente is not null)
+        {
+            // Revisão da E6, achado 2: outro item do mesmo dia soma, nunca substitui. Uma categoria só por ajuste do dia.
+            if (existente.CategoriaId != id) return new ResultadoDeLancamento.Recusado(TituloAjusteEmOutraCategoria, 409);
+            existente.SomarAoAjuste(item.ValorCentavos);
+        }
         else db.Transacoes.Add(Transacao.CriarDoSistema(casalId, item.ContaId, id, item.Data, item.ValorCentavos, NaturezaDaTransacao.Despesa,
             "IR, IOF ou taxa do investimento", chave, null, null, cofre));
         return null;

@@ -69,5 +69,7 @@ internal sealed class ItemAConferir : Entidade, ICasalScoped
     public static string ChavePendenteSemPar(Guid transacao) => $"pendente-sem-par:{transacao:D}";
     public static string ChaveSemPar(Guid transacao) => $"sem-par:{transacao:D}";
     public static string ChaveMovimento(Guid transacao) => $"movimento:{transacao:D}";
-    public static string ChaveDiferenca(Guid conta, DateOnly dia) => $"diferenca:{conta:D}:{dia:yyyy-MM-dd}";
+    /// <summary>A primeira diferença do dia é diferenca:conta:dia; outra no mesmo dia, depois de resolvida a primeira, ganha :2, :3...</summary>
+    public static string ChaveDiferenca(Guid conta, DateOnly dia, int vez = 1) =>
+        vez == 1 ? $"diferenca:{conta:D}:{dia:yyyy-MM-dd}" : $"diferenca:{conta:D}:{dia:yyyy-MM-dd}:{vez}";
 }
