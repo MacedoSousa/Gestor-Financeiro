@@ -503,7 +503,7 @@ public class RevisaoTests(PostgresFixture pg)
     // ------------------------------------------------------------------ Ordem D23 do CEO
 
     private const string ReconhecidosNaE6 =
-        "Pagamento de fatura e transferência entre as contas de vocês são reconhecidos na próxima etapa; não entram no orçamento.";
+        "Pagamento de fatura e transferência entre as contas de vocês são reconhecidos sozinhos ou vão para “A conferir”; não entram no orçamento.";
 
     private static readonly string[] CodigosDaE6 = ["05100000", "04000000", "03000000", "03020000", "03060000"];
 
