@@ -235,8 +235,7 @@ internal sealed class Nascimento(
                     // Aplicação nova num grupo que já nasceu: o valor dela é aporte, vai para "A conferir" (D24, Q1). O ponto de
                     // partida é do grupo (das aplicações do nascimento): ela não o dá a um grupo de antes da E6 (revisão do E6b, B3).
                     vinculo.MarcarForaDoNascimento();
-                    vinculo.MarcarNoSaldoInicial(false);
-                    if (deInvestimento.Any(v => v.ContaId == contaId && v.NoNascimento && v.PartidaEm is not null)) vinculo.MarcarPartida(hojeEmSaoPaulo);
+                    vinculo.MarcarNoSaldoInicial(false); // o ponto de partida é das aplicações do nascimento, não desta
                 }
                 doGrupo.Add(vinculo.Id);
             }

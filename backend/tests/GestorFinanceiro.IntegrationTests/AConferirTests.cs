@@ -807,4 +807,20 @@ public class AConferirTests(PostgresFixture pg)
         Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
         Assert.Equal("Este item já foi resolvido. Atualize a página.", (await JsonAsync(r)).GetProperty("title").GetString());
     }
+
+    /// <summary>Revisão do E6b, rodada 2, N6: IR/IOF numa diferença negativa com o grupo esperando é recusado (400).</summary>
+    [Fact]
+    public async Task IR_IOF_com_o_grupo_esperando_e_recusado()
+    {
+        await using var c = await IniciarAsync();
+        await SaldoDoBancoAsync(c, 990_000);
+        var item = await ItemAsync(c);
+        await ImportarAsync(c, c.Corrente, Linha("tx-resgate", 10_000, descricao: "RESGATE CDB", codigo: "03060000"));
+        await ReconhecerAsync(c);
+
+        var r = await ResolverAsync(c, item, new { opcao = "IR_IOF_TAXA", categoriaId = await CategoriaAsync(c.Cliente, "Casa e contas") });
+
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        Assert.Equal(0L, await EscalarAsync<long>(c.Banco, $"SELECT count(*) FROM lancamentos.transacoes WHERE conta_id = '{c.Grupo}'"));
+    }
 }

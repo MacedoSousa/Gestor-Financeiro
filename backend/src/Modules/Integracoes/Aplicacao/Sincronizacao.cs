@@ -214,14 +214,6 @@ internal sealed partial class Sincronizacao(
     private static bool GrupoTemPartida(IEnumerable<Vinculo> membros) => membros.Any(m => m.NoNascimento && m.PartidaEm is not null);
 
     /// <summary>
-    /// D21, primeira metade (revisão da E6, achados 1 e 5): na trava do casal, com o saldo inicial do grupo relido sob ela, grava
-    /// e confirma o alvo absoluto do saldo inicial nas aplicações ativas com valor que ainda estão fora dele. A conferência, a
-    /// seguir, pede esse alvo ao Contas e só então marca. Grupo com alvo pendente não ganha outro até concluir o primeiro.
-    /// Rodada 2: o ajuste nunca passa da diferença entre o banco e o sistema (o valor que já entrou por outro caminho, como um
-    /// aporte resolvido em "A conferir" ou o saldo inicial antigo de um grupo não refeito, não entra de novo) e espera, como o
-    /// rendimento, enquanto houver aplicação ou resgate deste item em "A conferir" (decisão 3).
-    /// </summary>
-    /// <summary>
     /// Decisão 3, por grupo (revisão da E6, rodada 3, achado 1): o grupo espera (nem ajuste da D21 nem rendimento) enquanto
     /// houver aplicação ou resgate em "A conferir" nas contas de qualquer item que tem aplicação nele.
     /// </summary>
@@ -242,6 +234,14 @@ internal sealed partial class Sincronizacao(
         return segurados;
     }
 
+    /// <summary>
+    /// D21, primeira metade (revisão da E6, achados 1 e 5): na trava do casal, com o saldo inicial do grupo relido sob ela, grava
+    /// e confirma o alvo absoluto do saldo inicial nas aplicações ativas com valor que ainda estão fora dele. A conferência, a
+    /// seguir, pede esse alvo ao Contas e só então marca. Grupo com alvo pendente não ganha outro até concluir o primeiro.
+    /// Rodada 2: o ajuste nunca passa da diferença entre o banco e o sistema (o valor que já entrou por outro caminho, como um
+    /// aporte resolvido em "A conferir" ou o saldo inicial antigo de um grupo não refeito, não entra de novo) e espera, como o
+    /// rendimento, enquanto houver aplicação ou resgate deste item em "A conferir" (decisão 3).
+    /// </summary>
     private async Task PedirAjustesDoSaldoInicialAsync(AcessoAoItem a, LeituraDoBanco leitura, DateOnly hoje, CancellationToken ct)
     {
         db.ChangeTracker.Clear();

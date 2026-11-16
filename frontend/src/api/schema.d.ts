@@ -719,7 +719,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resolve um item: TRANSFERENCIA, APORTE ou RESGATE (com contaId), GASTO, RECEITA ou IR_IOF_TAXA (com categoriaId), RENDIMENTO, AJUSTAR_SALDO_INICIAL, CIENTE. DEIXAR_PARA_DEPOIS mantém aberto. Repetir num item resolvido não faz nada. Opção que não é do item dá 400. */
+        /** Resolve um item: TRANSFERENCIA, APORTE ou RESGATE (com contaId), GASTO, RECEITA ou IR_IOF_TAXA (com categoriaId), RENDIMENTO, AJUSTAR_SALDO_INICIAL, CIENTE. DEIXAR_PARA_DEPOIS mantém aberto. Repetir a mesma opção num item resolvido não faz nada; outra opção num item resolvido dá 409. Opção que não é do item dá 400. */
         post: operations["ResolverAConferir"];
         delete?: never;
         options?: never;

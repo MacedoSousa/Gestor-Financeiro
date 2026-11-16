@@ -33,7 +33,7 @@ internal static class EndpointsDeAConferir
         .WithName("ResolverAConferir")
         .WithSummary("Resolve um item: TRANSFERENCIA, APORTE ou RESGATE (com contaId), GASTO, RECEITA ou IR_IOF_TAXA (com categoriaId), " +
                      "RENDIMENTO, AJUSTAR_SALDO_INICIAL, CIENTE. " +
-                     "DEIXAR_PARA_DEPOIS mantém aberto. Repetir num item resolvido não faz nada. Opção que não é do item dá 400.")
+                     "DEIXAR_PARA_DEPOIS mantém aberto. Repetir a mesma opção num item resolvido não faz nada; outra opção num item resolvido dá 409. Opção que não é do item dá 400.")
         .ProducesProblem(StatusCodes.Status400BadRequest)
         .ProducesProblem(StatusCodes.Status409Conflict);
 

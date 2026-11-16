@@ -237,16 +237,22 @@ internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IC
         }
         // Nada veio do banco: conta ligada que não é o grupo só recebe o lado quando ele vier do banco (opção B).
         if (destino.Ligada && destino.Tipo != "INVESTIMENTO") return new ResultadoDeLancamento.Recusado(TituloSemOutroLado, 409);
-        var ladoNoGrupo = await pareamento.CriarParManualAsync(linha, destino, ct, destino.SaldoInicialEm);
+        // D24, Q1: o aporte no grupo é o dinheiro da aplicação nova de mesmo valor (a de data mais próxima, na janela), que fecha
+        // junto, presa à perna. Só nesse caso a perna vai, no mínimo, para o saldo inicial do grupo: o dinheiro da aplicação nova
+        // não está nele. Aplicação ou resgate de antes do nascimento, sem aplicação nova, fica na data dele, antes do saldo
+        // inicial que já o contém (revisão do E6b, rodada 2, B1).
+        var nova = opcao != ResolucaoDoItem.Aporte ? null
+            : (await db.ItensAConferir.Where(i => i.ContaId == destino.Id && i.Tipo == TipoDeItemAConferir.AplicacaoNova && i.Estado == "ABERTO"
+                                                  && i.ValorCentavos == -linha.ValorCentavos).ToListAsync(ct))
+              .Where(i => linha.Data >= i.Data.AddDays(-DiasDoAporteAnterior) && linha.Data <= i.Data.AddDays(DiasDoOutroLado))
+              .OrderBy(i => Math.Abs(i.Data.DayNumber - linha.Data.DayNumber)).FirstOrDefault();
+        var ladoNoGrupo = await pareamento.CriarParManualAsync(linha, destino, ct, nova is null ? null : destino.SaldoInicialEm);
         await db.SaveChangesAsync(ct); // a perna antes do item que aponta para ela (FK transacao_id)
-        // D24, Q1: o aporte no grupo é o dinheiro da aplicação nova de mesmo valor, que fecha junto (presa a esta perna).
-        if (opcao == ResolucaoDoItem.Aporte)
-            foreach (var nova in await db.ItensAConferir.Where(i => i.ContaId == destino.Id && i.Tipo == TipoDeItemAConferir.AplicacaoNova
-                                                                    && i.Estado == "ABERTO" && i.ValorCentavos == -linha.ValorCentavos).Take(1).ToListAsync(ct))
-            {
-                nova.VincularLinha(ladoNoGrupo.Id);
-                nova.Resolver(ResolucaoDoItem.PareadoAutomaticamente);
-            }
+        if (nova is not null)
+        {
+            nova.VincularLinha(ladoNoGrupo.Id);
+            nova.Resolver(ResolucaoDoItem.PareadoAutomaticamente);
+        }
         return null;
     }
 
@@ -265,21 +271,6 @@ internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IC
         if (grupo is null) return new ResultadoDeLancamento.Recusado("Este lançamento já não está disponível. Atualize a página.", 409);
 
         await TravaDeConta.TomarAsync(db, [item.ContaId, origem.Id], ct);
-        // Revisão do E6b, B4: o aporte dessa conta já entrou no grupo (resolvido antes de a aplicação aparecer): é ele, nada
-        // novo é lançado. A perna do grupo fica presa a este item, para nenhuma outra aplicação nova a usar.
-        var usadas = await db.ItensAConferir.AsNoTracking()
-            .Where(i => i.Tipo == TipoDeItemAConferir.AplicacaoNova && i.TransacaoId != null).Select(i => i.TransacaoId!.Value).ToListAsync(ct);
-        var jaNoGrupo = (await db.Transacoes
-                .Where(t => t.ContaId == item.ContaId && t.Natureza == NaturezaDaTransacao.Transferencia && t.ValorCentavos == item.ValorCentavos
-                            && t.GrupoId != null && t.Data >= item.Data.AddDays(-DiasDoAporteAnterior) && t.Data <= item.Data
-                            && db.Transacoes.Any(o => o.GrupoId == t.GrupoId && o.ContaId == origem.Id))
-                .OrderBy(t => t.Data).ToListAsync(ct))
-            .FirstOrDefault(t => !usadas.Contains(t.Id));
-        if (jaNoGrupo is not null)
-        {
-            item.VincularLinha(jaNoGrupo.Id);
-            return null;
-        }
         if (!origem.Ligada)
         {
             var perna = pareamento.CriarAporteManual(item.CasalId, origem, grupo, item.ValorCentavos, item.Data, item.Id);
@@ -310,9 +301,21 @@ internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IC
                 return null;
             case [_, _, ..]:
                 return new ResultadoDeLancamento.Recusado(TituloOutroLadoAmbiguo, 409);
-            default:
-                return new ResultadoDeLancamento.Recusado(TituloSemDebitoDoAporte, 409);
         }
+        // Revisão do E6b, B4 (rodada 2, B2: só depois do débito ainda não decidido): sem débito novo, o aporte dessa conta que
+        // já entrou no grupo (resolvido antes de a aplicação aparecer, até 30 dias antes, o mais próximo da data dela) é o
+        // dinheiro da aplicação nova; nada é lançado, e a perna fica presa a este item, para nenhuma outra aplicação nova usar.
+        var usadas = await db.ItensAConferir.AsNoTracking()
+            .Where(i => i.Tipo == TipoDeItemAConferir.AplicacaoNova && i.TransacaoId != null).Select(i => i.TransacaoId!.Value).ToListAsync(ct);
+        var jaNoGrupo = (await db.Transacoes
+                .Where(t => t.ContaId == item.ContaId && t.Natureza == NaturezaDaTransacao.Transferencia && t.ValorCentavos == item.ValorCentavos
+                            && t.GrupoId != null && t.Data >= item.Data.AddDays(-DiasDoAporteAnterior) && t.Data <= item.Data
+                            && db.Transacoes.Any(o => o.GrupoId == t.GrupoId && o.ContaId == origem.Id))
+                .ToListAsync(ct))
+            .Where(t => !usadas.Contains(t.Id)).OrderByDescending(t => t.Data).FirstOrDefault();
+        if (jaNoGrupo is null) return new ResultadoDeLancamento.Recusado(TituloSemDebitoDoAporte, 409);
+        item.VincularLinha(jaNoGrupo.Id);
+        return null;
     }
 
     /// <summary>D24, Q3/Q4: "é rendimento": a diferença acumulada vira receita "Rendimentos" do sistema (rendimento-acumulado:conta).</summary>
