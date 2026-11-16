@@ -6,7 +6,7 @@ import { resolverItem, useAConferir, type ItemAConferir } from "../api/aConferir
 import { useContas, type Conta } from "../api/contas";
 import { n } from "../api/formulario";
 import { useCategorias, type Categoria } from "../api/lancamentos";
-import { categoriasDaOpcao, contasDaOpcao, oQuePede, rotuloDaOpcao, textoDaResolucao, tituloDoItem } from "../lib/aConferir";
+import { categoriasDaOpcao, contaSugerida, contasDaOpcao, oQuePede, rotuloDaOpcao, textoDaResolucao, tituloDoItem } from "../lib/aConferir";
 import { formatarReais } from "../lib/dinheiro";
 import { Alerta, CampoSelecao } from "./Campo";
 
@@ -24,6 +24,8 @@ function ItemDaCaixa({ item, contas, categorias, aoResolver }: { item: ItemAConf
   const [aviso, setAviso] = useState<string>();
   const [ocupado, setOcupado] = useState(false);
   const form = useRef<HTMLFormElement>(null);
+  const botao = useRef<HTMLButtonElement>(null);
+  const idDoErro = `erro-opcao-${item.id}`;
   const titulo = tituloDoItem(item);
   const valor = n(item.valorCentavos);
   const pede = opcao ? oQuePede(opcao) : "nada";
@@ -52,6 +54,8 @@ function ItemDaCaixa({ item, contas, categorias, aoResolver }: { item: ItemAConf
       await resolverItem(item.id, opcao, pede === "conta" ? escolha : null, pede === "categoria" ? escolha : null);
       if (opcao === "DEIXAR_PARA_DEPOIS") {
         setAviso(textoDaResolucao(opcao));
+        // O item fica: o foco volta ao botão (o fieldset desabilitado durante o envio o tinha tirado).
+        requestAnimationFrame(() => botao.current?.focus());
         return;
       }
       aoResolver(textoDaResolucao(opcao));
@@ -85,8 +89,16 @@ function ItemDaCaixa({ item, contas, categorias, aoResolver }: { item: ItemAConf
           {aviso}
         </p>
         <fieldset className="escolha" disabled={ocupado}>
-          <legend className="sr-only">O que é {titulo.toLowerCase()} de {item.contaApelido}</legend>
-          <div className="opcoes-aplicar" role="radiogroup" aria-label={`O que é: ${titulo}`}>
+          <legend className="sr-only">
+            {titulo}, {item.contaApelido}: como resolver
+          </legend>
+          <div
+            className="opcoes-aplicar"
+            role="radiogroup"
+            aria-label={`Como resolver: ${titulo}`}
+            aria-invalid={falta && !opcao ? true : undefined}
+            aria-describedby={falta && !opcao ? idDoErro : undefined}
+          >
             {item.opcoes.map((o) => (
               <label key={o} className="campo-check opcao-slot">
                 <input
@@ -96,7 +108,7 @@ function ItemDaCaixa({ item, contas, categorias, aoResolver }: { item: ItemAConf
                   checked={opcao === o}
                   onChange={() => {
                     setOpcao(o);
-                    setEscolha("");
+                    setEscolha(contaSugerida(o, item.contaId, contas));
                     setFalta(undefined);
                     setAviso(undefined);
                   }}
@@ -106,7 +118,7 @@ function ItemDaCaixa({ item, contas, categorias, aoResolver }: { item: ItemAConf
             ))}
           </div>
           {falta && !opcao && (
-            <span className="campo-erro" role="alert">
+            <span id={idDoErro} className="campo-erro" role="alert">
               {falta}
             </span>
           )}
@@ -129,7 +141,7 @@ function ItemDaCaixa({ item, contas, categorias, aoResolver }: { item: ItemAConf
               }
             />
           )}
-          <button type="submit" className="botao-secundario" aria-busy={ocupado || undefined}>
+          <button ref={botao} type="submit" className="botao-secundario" aria-busy={ocupado || undefined}>
             {ocupado ? "Resolvendo…" : "Resolver"}
           </button>
         </fieldset>
@@ -174,12 +186,12 @@ export function AConferir() {
             {lista.length > 0 ? `${lista.length} ${lista.length === 1 ? "item" : "itens"}` : "Itens"}
           </h2>
           {carregando && <p className="cartao-nota">Carregando…</p>}
-          {itens.isError && <p className="alerta-form">{itens.error.message}</p>}
-          {contas.isError && <p className="alerta-form">{contas.error.message}</p>}
-          {categorias.isError && <p className="alerta-form">{categorias.error.message}</p>}
+          {itens.isError && <p className="alerta-form" role="alert">{itens.error.message}</p>}
+          {contas.isError && <p className="alerta-form" role="alert">{contas.error.message}</p>}
+          {categorias.isError && <p className="alerta-form" role="alert">{categorias.error.message}</p>}
           {!carregando && !itens.isError && lista.length === 0 && (
             <p className="cartao-nota">
-              Nada a conferir: o que veio do banco foi reconhecido. <Link to="/lancamentos">Ver os lançamentos</Link>
+              Nada a conferir agora. <Link to="/lancamentos">Ver os lançamentos</Link>
             </p>
           )}
           {contas.data && categorias.data && lista.length > 0 && (

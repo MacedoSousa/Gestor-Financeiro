@@ -51,6 +51,7 @@ const TITULOS: ReadonlySet<string> = new Set([
   "O outro lado ainda não veio do banco nessa conta. Tente depois da próxima sincronização.",
   "Há mais de um lançamento que pode ser o outro lado nessa conta. Resolva pelo extrato.",
   "Este lançamento já não está disponível. Atualize a página.",
+  "O ajuste deste dia já está em outra categoria. Escolha a mesma.",
 ]);
 
 /** Títulos com o nome do cônjuge ou do grupo: só no formato exato, com o nome curto e sem ponto no meio. */

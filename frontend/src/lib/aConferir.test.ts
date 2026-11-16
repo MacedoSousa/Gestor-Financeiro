@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contasDaOpcao, categoriasDaOpcao, oQuePede, rotuloDaOpcao, textoDaResolucao, tituloDoItem } from "./aConferir";
+import { contaSugerida, contasDaOpcao, categoriasDaOpcao, oQuePede, rotuloDaOpcao, textoDaResolucao, tituloDoItem } from "./aConferir";
 
 const conta = (id: string, tipo: string, arquivada = false) => ({ id, apelido: id, tipo, arquivada });
 const contas = [
@@ -52,6 +52,13 @@ describe("A conferir (Tarefas 6.1 a 6.3)", () => {
     expect(contasDaOpcao("APORTE", "corrente", contas).map((c) => c.id)).toEqual(["cdb", "poupanca"]);
     expect(contasDaOpcao("RESGATE", "cdb", contas).map((c) => c.id)).toEqual(["poupanca"]);
     expect(contasDaOpcao("GASTO", "corrente", contas)).toEqual([]);
+  });
+
+  it("com uma conta só que serve ao aporte ou resgate, ela já vem escolhida; senão, nenhuma (testador da E6, achado 2)", () => {
+    expect(contaSugerida("APORTE", "corrente", [conta("corrente", "CORRENTE"), conta("cdb", "INVESTIMENTO")])).toBe("cdb");
+    expect(contaSugerida("RESGATE", "corrente", [conta("corrente", "CORRENTE"), conta("cdb", "INVESTIMENTO")])).toBe("cdb");
+    expect(contaSugerida("APORTE", "corrente", contas)).toBe("");
+    expect(contaSugerida("TRANSFERENCIA", "corrente", [conta("corrente", "CORRENTE"), conta("dinheiro", "DINHEIRO")])).toBe("");
   });
 
   it("oferece categorias não arquivadas: despesa para gasto e taxa, receita para receita", () => {

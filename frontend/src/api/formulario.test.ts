@@ -38,6 +38,7 @@ describe("títulos da API que vão para a tela", () => {
       "O outro lado ainda não veio do banco nessa conta. Tente depois da próxima sincronização.",
       "Há mais de um lançamento que pode ser o outro lado nessa conta. Resolva pelo extrato.",
       "Este lançamento já não está disponível. Atualize a página.",
+      "O ajuste deste dia já está em outra categoria. Escolha a mesma.",
     ])
       expect(await mensagem(409, { title: titulo })).toBe(titulo);
   });

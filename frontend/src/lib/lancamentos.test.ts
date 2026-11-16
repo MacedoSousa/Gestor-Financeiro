@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Conta } from "../api/contas";
 import type { Categoria, Lancamento } from "../api/lancamentos";
-import { avisaAporteEmDobro, categoriasDoTipo, contasParaLancar, edicaoEmContaLigada, ehEstorno, exigeEscolhaDeCategoria, fimDaNotaDoImportado } from "./lancamentos";
+import { avisaAporteEmDobro, categoriasDoTipo, contasParaLancar, edicaoEmContaLigada, ehEstorno, exigeEscolhaDeCategoria, fimDaNotaDoImportado, oQueSeMudaNoImportado } from "./lancamentos";
 
 const cat = (id: string, tipo: string, papel: string | null = null, arquivada = false): Categoria => ({ id, nome: id, tipo, arquivada, papel });
 const conta = (tipo: string) => ({ id: "c", apelido: "c", tipo }) as Conta;
@@ -86,6 +86,13 @@ describe("exigeEscolhaDeCategoria (testador da E4, achado 2)", () => {
   it("com sugestão ou já revisado, a categoria atual vale", () => {
     expect(exigeEscolhaDeCategoria({ ...base, categoria: { id: "m", nome: "Mercado", arquivada: false } })).toBe(false);
     expect(exigeEscolhaDeCategoria({ ...base, revisao: "REVISADA" })).toBe(false);
+  });
+});
+
+describe("o que se muda no importado (testador da E6, achado 4)", () => {
+  it("transferência do banco não tem categoria: só a descrição", () => {
+    expect(oQueSeMudaNoImportado(true)).toBe("Aqui você muda só a descrição");
+    expect(oQueSeMudaNoImportado(false)).toBe("Aqui você escolhe a categoria e, se quiser, a descrição");
   });
 });
 

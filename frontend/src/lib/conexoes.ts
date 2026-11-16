@@ -138,8 +138,8 @@ export function textoDaDiferenca(centavos: number | null | undefined): FraseComV
 }
 
 /**
- * Grupo de investimento (D21): o valor no banco, só quando difere do saldo do sistema na última sincronização. Nada é
- * lançado: o rendimento entra no sistema na próxima etapa (E6).
+ * Grupo de investimento (D21): o valor no banco, só quando difere do saldo do sistema na última sincronização. A
+ * sincronização lança a diferença positiva como rendimento e manda a negativa para "A conferir" (E6).
  */
 export function textoDoGrupoNoBanco(
   valorNoBancoCentavos: number | null | undefined,
@@ -149,7 +149,7 @@ export function textoDoGrupoNoBanco(
   return {
     antes: "No banco hoje: ",
     valor: formatarReais(valorNoBancoCentavos),
-    depois: " · o rendimento entra no sistema na próxima etapa",
+    depois: " · a diferença vira rendimento ou vai para “A conferir” na sincronização",
   };
 }
 

@@ -51,6 +51,14 @@ export function contasDaOpcao<C extends ContaBasica>(opcao: string, contaDoItem:
   );
 }
 
+/** Aporte e resgate com uma conta só que serve: ela já vem escolhida (o casal confere). Transferência nunca vem escolhida. */
+export function contaSugerida(opcao: string, contaDoItem: string, contas: readonly ContaBasica[]): string {
+  if (opcao !== "APORTE" && opcao !== "RESGATE") return "";
+  const servem = contasDaOpcao(opcao, contaDoItem, contas);
+  const [unica, ...outras] = servem;
+  return unica && outras.length === 0 ? unica.id : "";
+}
+
 /** Categorias não arquivadas: receita para "é receita", despesa para gasto e IR/IOF ou taxa. */
 export function categoriasDaOpcao<C extends CategoriaBasica>(opcao: string, categorias: readonly C[]): C[] {
   if (oQuePede(opcao) !== "categoria") return [];

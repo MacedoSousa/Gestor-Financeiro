@@ -67,6 +67,10 @@ export function exigeEscolhaDeCategoria(l: Pick<Lancamento, "revisao" | "categor
  * Fim da nota do editor para um lançamento do banco (E6, item 2). Pagamento de fatura, transferência entre as contas do
  * casal e investimento nunca "passam a contar no orçamento" (D23): o sistema os reconhece como transferência.
  */
+/** Transferência do banco não tem categoria (D9): no editor, só a descrição muda. */
+export const oQueSeMudaNoImportado = (transferencia: boolean): string =>
+  transferencia ? "Aqui você muda só a descrição" : "Aqui você escolhe a categoria e, se quiser, a descrição";
+
 export function fimDaNotaDoImportado(l: { revisao?: string | null; entreContas?: boolean | null }): string {
   if (l.entreContas) return ". Pagamento de fatura e transferência entre as contas de vocês não entram no orçamento";
   return l.revisao === "A_REVISAR" ? "; salvar marca como revisado e o lançamento passa a contar no orçamento" : "";

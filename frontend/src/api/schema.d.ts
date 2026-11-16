@@ -79,7 +79,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Grupos de investimento do casal com o valor no banco e a diferença para o sistema na última sincronização (D21). Nada é lançado: o rendimento entra no sistema na próxima etapa. */
+        /** Grupos de investimento do casal com o valor no banco e a diferença para o sistema na última sincronização (D21). A sincronização lança a diferença positiva como rendimento e manda a negativa para "A conferir" (E6). */
         get: operations["ListarGruposDeInvestimento"];
         put?: never;
         post?: never;

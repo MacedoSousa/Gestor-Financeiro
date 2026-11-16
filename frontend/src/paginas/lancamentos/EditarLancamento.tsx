@@ -20,6 +20,7 @@ import {
   exigeEscolhaDeCategoria,
   type TipoDeEntrada,
   fimDaNotaDoImportado,
+  oQueSeMudaNoImportado,
 } from "../../lib/lancamentos";
 import { Alerta, Campo, CampoSelecao } from "../Campo";
 
@@ -161,7 +162,7 @@ export function EditarLancamento({
       <h2 id="titulo-editar" className="dialogo-titulo">
         {transferencia ? "Editar transferência" : "Editar lançamento"}
       </h2>
-      {transferencia && (
+      {transferencia && !doBanco && (
         <p className="cartao-nota">
           A mudança vale para as duas contas da transferência.
         </p>
@@ -179,9 +180,9 @@ export function EditarLancamento({
           {l.confirmacao === "A_CONFIRMAR"
             ? ", ainda a confirmar no banco"
             : ""}
-          . Aqui você escolhe a categoria e, se quiser, a descrição
+          . {oQueSeMudaNoImportado(transferencia)}
           {fimDaNotaDoImportado(l)}
-          .
+          .{transferencia ? " A mudança vale para as duas contas da transferência." : ""}
           {apagavel
             ? " Se ele repete um lançamento que veio do banco, apague."
             : ""}
