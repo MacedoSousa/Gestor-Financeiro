@@ -41,7 +41,7 @@ internal static class EndpointsDeConexoes
         .WithTags("Integrações")
         .WithName("ListarGruposDeInvestimento")
         .WithSummary("Grupos de investimento do casal com o valor no banco e a diferença para o sistema na última sincronização (D21). " +
-                     "Nada é lançado: o rendimento entra no sistema na próxima etapa.");
+                     "A sincronização lança a diferença positiva como rendimento e manda a negativa para \"A conferir\" (E6).");
 
         grupo.MapPost("/previa", async Task<Results<Ok<PreviaDoItemDto>, ValidationProblem, ProblemHttpResult, NotFound>> (
             PedidoDePreviaDto pedido, ServicoDeConexoes servico, CancellationToken ct) =>

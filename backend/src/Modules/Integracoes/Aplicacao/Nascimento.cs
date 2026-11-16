@@ -217,6 +217,14 @@ internal sealed class Nascimento(
                 }
                 else if (vinculo.ContaId is null) vinculo.DefinirConta(contaId);
                 else if (vinculo.ContaId != contaId) vinculo.TrocarConta(vinculo.ContaId, contaId); // só pendente chega aqui
+                // D21, E6: só a ativa com valor entra no saldo inicial; a outra, quando aparecer ativa com valor, o ajusta. Grupo
+                // que já nasceu não muda de saldo inicial aqui (segunda aba, D18): as marcas e o ajuste pendente ficam como estão
+                // (revisão da E6, rodada 2, achado 2); aplicação nova nele nasce fora e entra pelo ajuste.
+                if (nascidas.Count == 0)
+                {
+                    var doBancoAgora = doBanco[m.IdExterno!];
+                    vinculo.MarcarNoSaldoInicial(doBancoAgora.Ativa && doBancoAgora.SaldoCentavos is not null);
+                }
                 doGrupo.Add(vinculo.Id);
             }
 

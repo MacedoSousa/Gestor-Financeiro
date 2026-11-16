@@ -19,7 +19,7 @@ namespace GestorFinanceiro.Modules.Lancamentos.Aplicacao;
 /// valor, descrição ou id do banco vai para log ou exceção.
 /// </summary>
 internal sealed class Importacao(LancamentosDbContext db, IUsuarioAtual atual, IConsultaDeContas contas, ICofre cofre,
-    SugestaoDeCategoria sugestao, Reconhecimento reconhecimento)
+    SugestaoDeCategoria sugestao, Reconhecimento reconhecimento, RendimentoAutomatico rendimento)
     : IImportacaoDeLancamentos
 {
     /// <summary>Pendente → definitiva: a data da definitiva fica até 3 dias da pendente (spec, números da Fase 2).</summary>
@@ -172,6 +172,14 @@ internal sealed class Importacao(LancamentosDbContext db, IUsuarioAtual atual, I
     }
 
     public Task ReconhecerMovimentosAsync(DateOnly desde, CancellationToken ct) => reconhecimento.ReconhecerAsync(desde, ct);
+
+    public Task RegistrarSaldoDoBancoAsync(Guid contaId, DateOnly dia, long saldoDoBancoCentavos, CancellationToken ct) =>
+        rendimento.RegistrarAsync(contaId, dia, saldoDoBancoCentavos, ct);
+
+    public Task<bool> TemMovimentoAConferirAsync(IReadOnlyCollection<Guid> contasIds, CancellationToken ct) =>
+        rendimento.TemMovimentoAConferirAsync(contasIds, ct);
+
+    public Task<long> DiferencaNegativaAbertaAsync(Guid contaId, CancellationToken ct) => rendimento.DiferencaNegativaAbertaAsync(contaId, ct);
 
     /// <summary>Mesma conta (já filtrada), mesmo valor, data até 3 dias e descrição do banco parecida (a do casal não conta).</summary>
     private bool Par(Transacao pendente, Transacao definitiva) =>

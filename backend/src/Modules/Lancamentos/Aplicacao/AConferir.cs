@@ -16,6 +16,7 @@ namespace GestorFinanceiro.Modules.Lancamentos.Aplicacao;
 internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IConsultaDeContas contas, Pareamento pareamento, ICofre cofre)
 {
     internal const string TituloSemOutroLado = "O outro lado ainda não veio do banco nessa conta. Tente depois da próxima sincronização.";
+    internal const string TituloAjusteEmOutraCategoria = "O ajuste deste dia já está em outra categoria. Escolha a mesma.";
     internal const string TituloOutroLadoAmbiguo = "Há mais de um lançamento que pode ser o outro lado nessa conta. Resolva pelo extrato.";
     private const int DiasDoOutroLado = 5;
 
@@ -29,6 +30,8 @@ internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IC
     {
         TipoDeItemAConferir.TransferenciaSemPar =>
             [ResolucaoDoItem.Transferencia, item.ValorCentavos < 0 ? ResolucaoDoItem.Gasto : ResolucaoDoItem.Receita, ResolucaoDoItem.DeixarParaDepois],
+        // Decisão 4: só IR/IOF ou taxa e deixar para depois. Não existe "resgate não identificado".
+        TipoDeItemAConferir.DiferencaNegativa => [ResolucaoDoItem.IrIofTaxa, ResolucaoDoItem.DeixarParaDepois],
         TipoDeItemAConferir.AporteOuResgate =>
             [item.ValorCentavos < 0 ? ResolucaoDoItem.Aporte : ResolucaoDoItem.Resgate, item.ValorCentavos < 0 ? ResolucaoDoItem.Gasto : ResolucaoDoItem.Receita,
              ResolucaoDoItem.DeixarParaDepois],
@@ -74,6 +77,7 @@ internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IC
             {
                 ResolucaoDoItem.Ciente => null,
                 ResolucaoDoItem.Gasto or ResolucaoDoItem.Receita => await DecidirCategoriaAsync(item, pedido.CategoriaId, ct),
+                ResolucaoDoItem.IrIofTaxa => await LancarAjusteAsync(casalId, item, pedido.CategoriaId, ct),
                 ResolucaoDoItem.Transferencia or ResolucaoDoItem.Aporte or ResolucaoDoItem.Resgate => await ParearAsync(item, opcao, pedido.ContaId, ct),
                 _ => Invalido("opcao", "Escolha uma das opções deste item."),
             };
@@ -165,6 +169,32 @@ internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IC
         // Nada veio do banco: conta ligada que não é o grupo só recebe o lado quando ele vier do banco (opção B).
         if (destino.Ligada && destino.Tipo != "INVESTIMENTO") return new ResultadoDeLancamento.Recusado(TituloSemOutroLado, 409);
         await pareamento.CriarParManualAsync(linha, destino, ct);
+        return null;
+    }
+
+    /// <summary>IR/IOF ou taxa (decisão 4): despesa do sistema na categoria escolhida, ajuste-investimento:conta:dia.</summary>
+    private async Task<ResultadoDeLancamento?> LancarAjusteAsync(Guid casalId, ItemAConferir item, Guid? categoriaId, CancellationToken ct)
+    {
+        if (categoriaId is not { } id) return Invalido("categoriaId", "Escolha a categoria.");
+        await TravaDeConta.TomarAsync(db, [item.ContaId], ct);
+        // O rendimento atualiza a diferença aberta só na trava da conta: relida aqui, o ajuste usa o valor e o dia de agora (nota 7).
+        await db.Entry(item).ReloadAsync(ct);
+        await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended('lancamentos.categoria:' || {id}::text, 0))", ct);
+        var categoria = await db.Categorias.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id, ct);
+        if (categoria is null) return Invalido("categoriaId", "Categoria não encontrada.");
+        if (categoria.Arquivada) return new ResultadoDeLancamento.Recusado(Revisao.TituloCategoriaArquivada, 400);
+        if (categoria.Tipo != TipoDeCategoria.Despesa) return Invalido("categoriaId", "Escolha uma categoria de despesa.");
+
+        var chave = $"ajuste-investimento:{item.ContaId:D}:{item.Data:yyyy-MM-dd}";
+        var existente = await db.Transacoes.FirstOrDefaultAsync(t => t.Origem == OrigemDaTransacao.Sistema && t.IdExterno == chave, ct);
+        if (existente is not null)
+        {
+            // Revisão da E6, achado 2: outro item do mesmo dia soma, nunca substitui. Uma categoria só por ajuste do dia.
+            if (existente.CategoriaId != id) return new ResultadoDeLancamento.Recusado(TituloAjusteEmOutraCategoria, 409);
+            existente.SomarAoAjuste(item.ValorCentavos);
+        }
+        else db.Transacoes.Add(Transacao.CriarDoSistema(casalId, item.ContaId, id, item.Data, item.ValorCentavos, NaturezaDaTransacao.Despesa,
+            "IR, IOF ou taxa do investimento", chave, null, null, cofre));
         return null;
     }
 

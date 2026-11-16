@@ -225,7 +225,26 @@ internal sealed class Transacao : Entidade, ICasalScoped
         Revisao = RevisaoDaTransacao.Revisada;
     }
 
-    /// <summary>Lançamento criado pelo sistema (D12): o lado de um par resolvido em "A conferir" (par:&lt;id&gt;).</summary>
+    /// <summary>Rendimento do dia que já existe (chave rendimento:conta:dia): soma a diferença nova (decisão de 18h58).</summary>
+    public void SomarAoRendimento(long diferencaCentavos)
+    {
+        if (Origem != OrigemDaTransacao.Sistema || Natureza != NaturezaDaTransacao.Receita) throw new InvalidOperationException("Só rendimento do sistema.");
+        ValorCentavos += diferencaCentavos;
+        if (ValorCentavos <= 0) throw new InvalidOperationException("Rendimento fica positivo.");
+    }
+
+    /// <summary>
+    /// Ajuste de investimento (IR/IOF ou taxa) que já existe no dia: soma o de outro item resolvido (revisão da E6, achado 2;
+    /// como o rendimento, decisão de 18h58). Cada item só é resolvido uma vez, então somar não duplica.
+    /// </summary>
+    public void SomarAoAjuste(long valorComSinal)
+    {
+        if (Origem != OrigemDaTransacao.Sistema || Natureza != NaturezaDaTransacao.Despesa) throw new InvalidOperationException("Só ajuste do sistema.");
+        if (valorComSinal >= 0) throw new ArgumentException("Ajuste é despesa.", nameof(valorComSinal));
+        ValorCentavos = checked(ValorCentavos + valorComSinal);
+    }
+
+    /// <summary>Lançamento criado pelo sistema em conta ligada (D12): rendimento, ajuste de investimento ou o lado de um par.</summary>
     public static Transacao CriarDoSistema(Guid casalId, Guid contaId, Guid? categoriaId, DateOnly data, long valorComSinal,
         NaturezaDaTransacao natureza, string descricao, string chave, Guid? grupoId, DateOnly? faturaVencimento, ICofre cofre)
     {

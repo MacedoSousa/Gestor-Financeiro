@@ -9,6 +9,7 @@ internal static class TipoDeItemAConferir
     public const string PendenteSumiu = "PENDENTE_SUMIU";
     public const string PendenteSemPar = "PENDENTE_SEM_PAR";
     public const string AporteOuResgate = "APORTE_OU_RESGATE";
+    public const string DiferencaNegativa = "DIFERENCA_NEGATIVA";
 }
 
 /// <summary>Resoluções (coluna <c>resolucao</c>). "Deixar para depois" não resolve: o item continua aberto.</summary>
@@ -19,6 +20,7 @@ internal static class ResolucaoDoItem
     public const string Receita = "RECEITA";
     public const string Aporte = "APORTE";
     public const string Resgate = "RESGATE";
+    public const string IrIofTaxa = "IR_IOF_TAXA";
     public const string Ciente = "CIENTE";
     public const string PareadoAutomaticamente = "PAREADO_AUTOMATICAMENTE";
     public const string DeixarParaDepois = "DEIXAR_PARA_DEPOIS";
@@ -47,6 +49,14 @@ internal sealed class ItemAConferir : Entidade, ICasalScoped
     public static ItemAConferir Criar(Guid casalId, string tipo, string chave, Guid contaId, Guid? transacaoId, long valorCentavos, DateOnly data) =>
         new() { CasalId = casalId, Tipo = tipo, Chave = chave, ContaId = contaId, TransacaoId = transacaoId, ValorCentavos = valorCentavos, Data = data };
 
+    /// <summary>A diferença negativa aberta acompanha a última leitura (valor e data), em vez de abrir outro item.</summary>
+    public void Atualizar(long valorCentavos, DateOnly data)
+    {
+        if (!Aberto) throw new InvalidOperationException("Item resolvido não muda.");
+        ValorCentavos = valorCentavos;
+        Data = data;
+    }
+
     public void Resolver(string resolucao)
     {
         if (!Aberto) throw new InvalidOperationException("Item já resolvido.");
@@ -59,4 +69,7 @@ internal sealed class ItemAConferir : Entidade, ICasalScoped
     public static string ChavePendenteSemPar(Guid transacao) => $"pendente-sem-par:{transacao:D}";
     public static string ChaveSemPar(Guid transacao) => $"sem-par:{transacao:D}";
     public static string ChaveMovimento(Guid transacao) => $"movimento:{transacao:D}";
+    /// <summary>A primeira diferença do dia é diferenca:conta:dia; outra no mesmo dia, depois de resolvida a primeira, ganha :2, :3...</summary>
+    public static string ChaveDiferenca(Guid conta, DateOnly dia, int vez = 1) =>
+        vez == 1 ? $"diferenca:{conta:D}:{dia:yyyy-MM-dd}" : $"diferenca:{conta:D}:{dia:yyyy-MM-dd}:{vez}";
 }

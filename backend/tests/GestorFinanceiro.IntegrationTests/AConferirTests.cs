@@ -15,7 +15,8 @@ using Npgsql;
 namespace GestorFinanceiro.IntegrationTests;
 
 /// <summary>
-/// Fase 2, etapa 6 (Tarefas 6.1 e 6.2): reconhecimento de transferência e pagamento de fatura e a caixa "A conferir".
+/// Fase 2, etapa 6 (Tarefas 6.1, 6.2 e 6.3): reconhecimento de transferência e pagamento de fatura, a caixa "A conferir" e
+/// o rendimento automático do grupo.
 /// Dados sintéticos; relógio em 05/11/2026 (quinta-feira).
 /// </summary>
 [Collection("postgres")]
@@ -100,6 +101,13 @@ public class AConferirTests(PostgresFixture pg)
     {
         await using var escopo = c.Api.Services.CreateAsyncScope();
         await escopo.ServiceProvider.GetRequiredService<IImportacaoDeLancamentos>().ReconhecerMovimentosAsync(Desde, CancellationToken.None);
+    }
+
+    private static async Task SaldoDoBancoAsync(Ctx c, long saldo, string dia = "2026-11-05")
+    {
+        await using var escopo = c.Api.Services.CreateAsyncScope();
+        await escopo.ServiceProvider.GetRequiredService<IImportacaoDeLancamentos>()
+            .RegistrarSaldoDoBancoAsync(c.Grupo, DateOnly.Parse(dia, System.Globalization.CultureInfo.InvariantCulture), saldo, CancellationToken.None);
     }
 
     private static LancamentoImportado Linha(string id, long valor, string data = "2026-11-03", string descricao = "MOVIMENTO SINTETICO",
@@ -608,5 +616,148 @@ public class AConferirTests(PostgresFixture pg)
 
         Assert.Equal(HttpStatusCode.BadRequest, (await ResolverAsync(c, item, new { opcao = "TRANSFERENCIA", contaId = c.Dinheiro })).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await ResolverAsync(c, item, new { opcao = "CIENTE" })).StatusCode);
+    }
+
+    // ------------------------------------------------------------------ Tarefa 6.3: rendimento automático
+
+    [Fact]
+    public async Task Diferenca_positiva_vira_rendimento_que_nao_entra_na_receita_do_orcamento()
+    {
+        await using var c = await IniciarAsync();
+
+        await SaldoDoBancoAsync(c, 1_010_000);
+
+        Assert.Equal("SISTEMA|RECEITA|10000|Rendimentos", await EscalarAsync<string>(c.Banco,
+            "SELECT t.origem || '|' || t.natureza || '|' || t.valor_centavos || '|' || k.nome FROM lancamentos.transacoes t " +
+            $"JOIN lancamentos.categorias k ON k.id = t.categoria_id WHERE t.id_externo = 'rendimento:{c.Grupo}:2026-11-05'"));
+        Assert.Equal(0, (await OrcamentoAsync(c)).Receitas);
+    }
+
+    [Fact]
+    public async Task Segunda_sincronizacao_do_dia_atualiza_o_mesmo_rendimento()
+    {
+        await using var c = await IniciarAsync();
+        await SaldoDoBancoAsync(c, 1_010_000);
+
+        await SaldoDoBancoAsync(c, 1_012_000);
+
+        Assert.Equal("1|12000", await EscalarAsync<string>(c.Banco,
+            $"SELECT count(*) || '|' || max(valor_centavos) FROM lancamentos.transacoes WHERE conta_id = '{c.Grupo}'"));
+    }
+
+    [Fact]
+    public async Task Diferenca_negativa_vai_para_a_conferir_atualizada_e_nunca_some()
+    {
+        await using var c = await IniciarAsync();
+
+        await SaldoDoBancoAsync(c, 990_000, "2026-11-04");
+        await SaldoDoBancoAsync(c, 995_000);
+
+        Assert.Equal($"DIFERENCA_NEGATIVA|ABERTO|-5000|2026-11-05|diferenca:{c.Grupo}:2026-11-04", await EscalarAsync<string>(c.Banco,
+            "SELECT tipo || '|' || estado || '|' || valor_centavos || '|' || data || '|' || chave FROM lancamentos.itens_a_conferir"));
+        Assert.Equal(0L, await EscalarAsync<long>(c.Banco, $"SELECT count(*) FROM lancamentos.transacoes WHERE conta_id = '{c.Grupo}'"));
+
+        // A diferença fecha no banco: o item continua aberto (nunca some sozinho).
+        await SaldoDoBancoAsync(c, 1_000_000);
+        Assert.Contains("DIFERENCA_NEGATIVA|ABERTO", await ItensAsync(c));
+    }
+
+    [Fact]
+    public async Task IR_IOF_cria_despesa_na_categoria_escolhida()
+    {
+        await using var c = await IniciarAsync();
+        await SaldoDoBancoAsync(c, 990_000);
+        var casa = await CategoriaAsync(c.Cliente, "Casa e contas");
+
+        Assert.Equal(HttpStatusCode.NoContent, (await ResolverAsync(c, await ItemAsync(c), new { opcao = "IR_IOF_TAXA", categoriaId = casa })).StatusCode);
+
+        Assert.Equal($"SISTEMA|DESPESA|-10000|{casa}", await EscalarAsync<string>(c.Banco,
+            "SELECT origem || '|' || natureza || '|' || valor_centavos || '|' || categoria_id FROM lancamentos.transacoes " +
+            $"WHERE id_externo = 'ajuste-investimento:{c.Grupo}:2026-11-05'"));
+        Assert.Equal("DIFERENCA_NEGATIVA|RESOLVIDO|IR_IOF_TAXA", await ItensAsync(c));
+    }
+
+    [Fact]
+    public async Task Deixar_para_depois_nao_lanca_e_mantem_aberto_e_resgate_nao_identificado_nao_e_opcao()
+    {
+        await using var c = await IniciarAsync();
+        await SaldoDoBancoAsync(c, 990_000);
+        var item = await ItemAsync(c);
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await ResolverAsync(c, item, new { opcao = "RESGATE_NAO_IDENTIFICADO" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await ResolverAsync(c, item, new { opcao = "DEIXAR_PARA_DEPOIS" })).StatusCode);
+
+        Assert.Equal("DIFERENCA_NEGATIVA|ABERTO|-", await ItensAsync(c));
+        Assert.Equal(0L, await EscalarAsync<long>(c.Banco, $"SELECT count(*) FROM lancamentos.transacoes WHERE conta_id = '{c.Grupo}'"));
+        var opcoes = (await JsonAsync(await c.Cliente.GetAsync("/api/v1/a-conferir"))).EnumerateArray().Single().GetProperty("opcoes")
+            .EnumerateArray().Select(o => o.GetString()).ToList();
+        Assert.Equal(["IR_IOF_TAXA", "DEIXAR_PARA_DEPOIS"], opcoes);
+    }
+
+    [Fact]
+    public async Task Movimento_a_conferir_na_conta_segura_o_rendimento()
+    {
+        await using var c = await IniciarAsync();
+        await ImportarAsync(c, c.Corrente, Linha("tx-aplicacao", -100_000, descricao: "APLICACAO CDB", codigo: Aplicacao));
+        await ReconhecerAsync(c);
+
+        await using var escopo = c.Api.Services.CreateAsyncScope();
+        var importacao = escopo.ServiceProvider.GetRequiredService<IImportacaoDeLancamentos>();
+        Assert.True(await importacao.TemMovimentoAConferirAsync([c.Corrente], CancellationToken.None));
+        Assert.False(await importacao.TemMovimentoAConferirAsync([c.OutraCorrente], CancellationToken.None));
+    }
+
+    // ------------------------------------------------------------------ Revisão da E6 (etapa-6): IR/IOF e diferença negativa
+
+    /// <summary>Achado 2: dois IR/IOF no mesmo dia se somam na mesma chave (como o rendimento); nenhum some.</summary>
+    [Fact]
+    public async Task Dois_IR_IOF_no_mesmo_dia_se_somam_e_nao_viram_rendimento()
+    {
+        await using var c = await IniciarAsync();
+        var casa = await CategoriaAsync(c.Cliente, "Casa e contas");
+        await SaldoDoBancoAsync(c, 990_000, "2026-11-04");
+        await SaldoDoBancoAsync(c, 995_000);
+        Assert.Equal(HttpStatusCode.NoContent, (await ResolverAsync(c, await ItemAsync(c), new { opcao = "IR_IOF_TAXA", categoriaId = casa })).StatusCode);
+        await SaldoDoBancoAsync(c, 993_000);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await ResolverAsync(c, await ItemAsync(c), new { opcao = "IR_IOF_TAXA", categoriaId = casa })).StatusCode);
+        await SaldoDoBancoAsync(c, 993_000);
+
+        Assert.Equal("1|-7000", await EscalarAsync<string>(c.Banco,
+            $"SELECT count(*) || '|' || sum(valor_centavos) FROM lancamentos.transacoes WHERE conta_id = '{c.Grupo}'"));
+        Assert.Equal("DIFERENCA_NEGATIVA|RESOLVIDO|IR_IOF_TAXA;DIFERENCA_NEGATIVA|RESOLVIDO|IR_IOF_TAXA", await ItensAsync(c));
+    }
+
+    /// <summary>Achado 2: o ajuste do dia tem uma categoria só; outra categoria no mesmo dia é recusada, sem lançar nada.</summary>
+    [Fact]
+    public async Task IR_IOF_do_mesmo_dia_em_outra_categoria_e_recusado()
+    {
+        await using var c = await IniciarAsync();
+        await SaldoDoBancoAsync(c, 990_000);
+        Assert.Equal(HttpStatusCode.NoContent, (await ResolverAsync(c, await ItemAsync(c),
+            new { opcao = "IR_IOF_TAXA", categoriaId = await CategoriaAsync(c.Cliente, "Casa e contas") })).StatusCode);
+        await SaldoDoBancoAsync(c, 988_000);
+
+        var r = await ResolverAsync(c, await ItemAsync(c), new { opcao = "IR_IOF_TAXA", categoriaId = await CategoriaAsync(c.Cliente, "Mercado") });
+
+        Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        Assert.Equal("O ajuste deste dia já está em outra categoria. Escolha a mesma.", (await JsonAsync(r)).GetProperty("title").GetString());
+        Assert.Equal(-10_000, await EscalarAsync<long>(c.Banco, $"SELECT sum(valor_centavos)::bigint FROM lancamentos.transacoes WHERE conta_id = '{c.Grupo}'"));
+    }
+
+    /// <summary>Achado 3: diferença negativa nova no dia de uma já resolvida abre outro item (antes, o índice único quebrava).</summary>
+    [Fact]
+    public async Task Diferenca_negativa_nova_no_dia_de_uma_resolvida_abre_outro_item()
+    {
+        await using var c = await IniciarAsync();
+        await SaldoDoBancoAsync(c, 990_000);
+        Assert.Equal(HttpStatusCode.NoContent, (await ResolverAsync(c, await ItemAsync(c),
+            new { opcao = "IR_IOF_TAXA", categoriaId = await CategoriaAsync(c.Cliente, "Casa e contas") })).StatusCode);
+
+        await SaldoDoBancoAsync(c, 988_000);
+
+        Assert.Equal("ABERTO|-2000", await EscalarAsync<string>(c.Banco,
+            "SELECT estado || '|' || valor_centavos FROM lancamentos.itens_a_conferir WHERE estado = 'ABERTO'"));
+        Assert.Equal(2L, await EscalarAsync<long>(c.Banco, "SELECT count(DISTINCT chave) FROM lancamentos.itens_a_conferir"));
     }
 }

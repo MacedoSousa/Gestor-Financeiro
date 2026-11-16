@@ -133,7 +133,7 @@ internal sealed partial class Sincronizacao(
         }
 
         // Reconhecimento (Tarefa 6.2), por casal: transferência entre contas ligadas (de qualquer item), pagamento de fatura,
-        // aplicação e resgate. A falha só vai para o log: o que as contas importaram fica.
+        // aplicação e resgate. Antes da conferência dos investimentos, que olha o que ficou em "A conferir".
         if (sincronizadas > 0)
         {
             try
@@ -149,6 +149,7 @@ internal sealed partial class Sincronizacao(
 
         try
         {
+            await PedirAjustesDoSaldoInicialAsync(a, leitura!, hoje, ct);
             await ConferirInvestimentosAsync(a, leitura!, doCasal, hoje, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -210,10 +211,84 @@ internal sealed partial class Sincronizacao(
     }
 
     /// <summary>
-    /// D21 e D22: cada aplicação nascida (num grupo) guarda o balance e a situação que o banco mandou agora; cada grupo com
-    /// aplicação deste item guarda a diferença entre a soma das aplicações ATIVA dele (de qualquer item) e o saldo do
-    /// sistema. Grupo arquivado, ou com aplicação de situação desconhecida, ou ativa sem valor, fica sem conferência. Nada é
-    /// lançado: o rendimento entra no sistema na E6. Grupo marcado pela V0019 refaz o saldo inicial uma vez (D22).
+    /// D21, primeira metade (revisão da E6, achados 1 e 5): na trava do casal, com o saldo inicial do grupo relido sob ela, grava
+    /// e confirma o alvo absoluto do saldo inicial nas aplicações ativas com valor que ainda estão fora dele. A conferência, a
+    /// seguir, pede esse alvo ao Contas e só então marca. Grupo com alvo pendente não ganha outro até concluir o primeiro.
+    /// Rodada 2: o ajuste nunca passa da diferença entre o banco e o sistema (o valor que já entrou por outro caminho, como um
+    /// aporte resolvido em "A conferir" ou o saldo inicial antigo de um grupo não refeito, não entra de novo) e espera, como o
+    /// rendimento, enquanto houver aplicação ou resgate deste item em "A conferir" (decisão 3).
+    /// </summary>
+    /// <summary>
+    /// Decisão 3, por grupo (revisão da E6, rodada 3, achado 1): o grupo espera (nem ajuste da D21 nem rendimento) enquanto
+    /// houver aplicação ou resgate em "A conferir" nas contas de qualquer item que tem aplicação nele.
+    /// </summary>
+    private async Task<HashSet<Guid>> GruposSeguradosAsync(IReadOnlyList<Vinculo> membros, CancellationToken ct)
+    {
+        var items = membros.Select(m => m.ItemId).Distinct().ToList();
+        var contasPorItem = (await db.Vinculos.AsNoTracking()
+                .Where(v => items.Contains(v.ItemId) && v.Tipo == TipoDeVinculo.Conta && v.ContaId != null)
+                .Select(v => new { v.ItemId, ContaId = v.ContaId!.Value })
+                .ToListAsync(ct))
+            .ToLookup(x => x.ItemId, x => x.ContaId);
+        var segurados = new HashSet<Guid>();
+        foreach (var grupo in membros.GroupBy(m => m.ContaId!.Value))
+        {
+            var contasDoGrupo = grupo.Select(m => m.ItemId).Distinct().SelectMany(i => contasPorItem[i]).Distinct().ToList();
+            if (contasDoGrupo.Count > 0 && await importacao.TemMovimentoAConferirAsync(contasDoGrupo, ct)) segurados.Add(grupo.Key);
+        }
+        return segurados;
+    }
+
+    private async Task PedirAjustesDoSaldoInicialAsync(AcessoAoItem a, LeituraDoBanco leitura, DateOnly hoje, CancellationToken ct)
+    {
+        db.ChangeTracker.Clear();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlAsync(
+            $"SELECT pg_advisory_xact_lock(hashtextextended('integracoes.casal:' || {a.Item.CasalId}::text, 0))", ct);
+        var desteItem = await db.Vinculos
+            .Where(v => v.ItemId == a.Item.Id && v.Tipo == TipoDeVinculo.Investimento && v.ContaId != null)
+            .ToListAsync(ct);
+        if (desteItem.Count == 0) return;
+        var doBanco = leitura.Aplicacoes.GroupBy(ap => ap.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        foreach (var v in desteItem)
+        {
+            var ap = doBanco.GetValueOrDefault(v.IdExterno);
+            v.RegistrarValorNoBanco(ap?.SaldoCentavos, ap?.Situacao ?? SituacaoDaAplicacao.Desconhecida);
+        }
+        var grupos = desteItem.Select(v => v.ContaId!.Value).Distinct().ToList();
+        var deOutrosItems = await db.Vinculos
+            .Where(v => v.ItemId != a.Item.Id && v.Tipo == TipoDeVinculo.Investimento && v.ContaId != null && grupos.Contains(v.ContaId.Value))
+            .ToListAsync(ct);
+        var membrosDosGrupos = desteItem.Concat(deOutrosItems).ToList();
+        var segurados = await GruposSeguradosAsync(membrosDosGrupos, ct);
+        // O saldo do sistema, lido sob a trava do casal: o rendimento e o ajuste de outro item do grupo já entraram.
+        var sistema = (await saldos.SaldosAsync(hoje, ct)).ToDictionary(s => s.ContaId, s => s.SaldoCentavos);
+        foreach (var membros in membrosDosGrupos.GroupBy(v => v.ContaId!.Value))
+        {
+            var lista = membros.ToList();
+            if (segurados.Contains(membros.Key) || lista.Any(m => m.RefazerSaldoInicial || m.SaldoInicialAlvoCentavos is not null)) continue;
+            var novas = lista.Where(m => m.SituacaoBanco == SituacaoDaAplicacao.Ativa && m.ValorBancoCentavos is not null && !m.NoSaldoInicial).ToList();
+            if (novas.Count == 0 || Vinculo.ValorDoGrupo(lista) is not { } valorDoGrupo) continue;
+            // Relido sob a trava do casal: outro item do mesmo grupo que ajustou antes já está somado (achado 5).
+            if (await contas.ObterAsync(membros.Key, ct) is not { Ligada: true, Arquivada: false } grupo) continue;
+            // A diferença negativa já aberta em "A conferir" é do grupo antigo, não da aplicação nova: volta para a conta, e o
+            // rendimento logo depois a mantém aberta (revisão da E6, rodada 3, achado 2).
+            var aberta = await importacao.DiferencaNegativaAbertaAsync(membros.Key, ct);
+            var falta = valorDoGrupo - sistema.GetValueOrDefault(membros.Key) - aberta;
+            var entra = Math.Clamp(falta, 0, novas.Sum(m => m.ValorBancoCentavos!.Value));
+            var alvo = checked(grupo.SaldoInicialCentavos + entra);
+            foreach (var m in novas) m.PedirAjusteDoSaldoInicial(alvo);
+        }
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+    }
+
+    /// <summary>
+    /// D21, D22 e E6: cada aplicação nascida (num grupo) guarda o balance e a situação que o banco mandou agora; o ajuste da D21
+    /// pedido antes é aplicado; a diferença positiva vira rendimento e a negativa vai para "A conferir" (Lancamentos); cada
+    /// grupo com aplicação deste item guarda a diferença entre a soma das aplicações ATIVA dele (de qualquer item) e o saldo
+    /// do sistema. Grupo arquivado, ou com aplicação de situação desconhecida, ou ativa sem valor, fica sem conferência. Grupo
+    /// marcado pela V0019 refaz o saldo inicial uma vez (D22).
     /// </summary>
     private async Task ConferirInvestimentosAsync(AcessoAoItem a, LeituraDoBanco leitura, IReadOnlyDictionary<Guid, ContaResumo> doCasal,
         DateOnly hoje, CancellationToken ct)
@@ -243,9 +318,12 @@ internal sealed partial class Sincronizacao(
         var deOutrosItems = await db.Vinculos
             .Where(v => v.ItemId != a.Item.Id && v.Tipo == TipoDeVinculo.Investimento && v.ContaId != null && grupos.Contains(v.ContaId.Value))
             .ToListAsync(ct);
+        // Aplicação ou resgate em "A conferir" de um item com aplicação no grupo segura o rendimento do grupo (decisão 3).
+        var segurados = await GruposSeguradosAsync(desteItem.Concat(deOutrosItems).ToList(), ct);
         foreach (var membros in desteItem.Concat(deOutrosItems).GroupBy(v => v.ContaId!.Value))
         {
             var lista = membros.ToList();
+            var segurado = segurados.Contains(membros.Key);
             var valor = Vinculo.ValorDoGrupo(lista);
             if (!doCasal.TryGetValue(membros.Key, out var grupo) || !grupo.Ligada)
             {
@@ -265,6 +343,9 @@ internal sealed partial class Sincronizacao(
                 {
                     // Grupo com lançamento (rendimento da E6): refazer o saldo inicial contaria o rendimento duas vezes.
                     GrupoNaoRefeito(log, grupo.Id);
+                    // O saldo inicial antigo (de antes da D22) somava todas as aplicações com valor: elas já estão nele, e o
+                    // ajuste da D21 não as soma de novo quando voltarem a ficar ativas (revisão da E6, rodadas 2 e 3, achado 4).
+                    foreach (var m in lista.Where(m => m.ValorBancoCentavos is not null)) m.MarcarNoSaldoInicial(true);
                 }
                 else
                 {
@@ -276,8 +357,35 @@ internal sealed partial class Sincronizacao(
                         arquivado = true;
                     }
                     GrupoRefeito(log, grupo.Id, arquivado);
+                    foreach (var m in lista) m.MarcarNoSaldoInicial(m.SituacaoBanco == SituacaoDaAplicacao.Ativa && m.ValorBancoCentavos is not null);
                 }
                 foreach (var m in lista) m.SaldoInicialRefeito();
+            }
+
+            var refazendo = lista.Any(m => m.RefazerSaldoInicial);
+            // D21, E6: aplicação ativa com valor que ficou fora do saldo inicial (nasceu sem valor, pendente ou desconhecida)
+            // ajusta o saldo inicial (pelo Contas, auditado, na trava da conta) e nunca vira rendimento. O alvo é absoluto e já
+            // foi gravado (PedirAjustesDoSaldoInicialAsync): se esta transação cair, a próxima pede o mesmo valor, sem somar.
+            var pedidas = lista.Where(m => m.SaldoInicialAlvoCentavos is not null).ToList();
+            if (!refazendo && !arquivado && pedidas.Count > 0)
+            {
+                var alvo = pedidas[0].SaldoInicialAlvoCentavos!.Value;
+                var antes = (await contas.ObterAsync(grupo.Id, ct))?.SaldoInicialCentavos ?? grupo.SaldoInicialCentavos;
+                await contasLigadas.DefinirSaldoInicialAsync(grupo.Id, alvo, grupo.SaldoInicialEm, ct);
+                saldoDoSistema += alvo - antes;
+                foreach (var m in pedidas) m.MarcarNoSaldoInicial(true);
+                SaldoInicialAjustado(log, grupo.Id);
+            }
+
+            // Rendimento (Tarefa 6.3): sem aplicação ou resgate deste item a conferir (decisão 3), a diferença vira rendimento ou
+            // "A conferir" no Lancamentos, na trava da conta; a conferência lê o saldo depois de lançar (D21).
+            // Aplicação ativa com valor ainda fora do saldo inicial (o ajuste dela vem na próxima sincronização): o valor dela não
+            // é rendimento, então o grupo espera (revisão da E6, rodada 2, achado 1).
+            var foraDoSaldo = lista.Any(m => m.SituacaoBanco == SituacaoDaAplicacao.Ativa && m.ValorBancoCentavos is not null && !m.NoSaldoInicial);
+            if (!refazendo && !arquivado && !segurado && !foraDoSaldo && valor is { } doBancoHoje)
+            {
+                await importacao.RegistrarSaldoDoBancoAsync(grupo.Id, hoje, doBancoHoje, ct);
+                saldoDoSistema = (await saldos.SaldosAsync(hoje, ct)).FirstOrDefault(x => x.ContaId == grupo.Id)?.SaldoCentavos ?? saldoDoSistema;
             }
 
             foreach (var m in lista) m.ConferirGrupo(!arquivado && valor is { } v ? v - saldoDoSistema : null);
@@ -367,6 +475,9 @@ internal sealed partial class Sincronizacao(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Sincronização: o reconhecimento de transferências do item {Item} falhou (slot {Slot}, {Tipo}).")]
     private static partial void ReconhecimentoFalhou(ILogger logger, int slot, Guid item, string tipo);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Sincronização: o saldo inicial do grupo {Conta} recebeu o primeiro valor de aplicação (D21).")]
+    private static partial void SaldoInicialAjustado(ILogger logger, Guid conta);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Sincronização: a conferência dos investimentos do item {Item} falhou (slot {Slot}, {Tipo}).")]
     private static partial void InvestimentosFalharam(ILogger logger, int slot, Guid item, string tipo);

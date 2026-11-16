@@ -58,4 +58,17 @@ public interface IImportacaoDeLancamentos
     /// úteis); aplicação e resgate na corrente também (D12). Item sem par que ganha par é resolvido sozinho.
     /// </summary>
     Task ReconhecerMovimentosAsync(DateOnly desde, CancellationToken ct);
+
+    /// <summary>
+    /// Rendimento automático do grupo (Tarefa 6.3, D12): diferença = saldo do banco − saldo do sistema no dia. Positiva vira
+    /// receita "Rendimentos" do sistema (rendimento:conta:dia, somada se já existe no dia); negativa vai para "A conferir"
+    /// (diferenca:conta:dia em que abriu, atualizada enquanto aberta) e nunca vira rendimento. Sob a trava da conta.
+    /// </summary>
+    Task RegistrarSaldoDoBancoAsync(Guid contaId, DateOnly dia, long saldoDoBancoCentavos, CancellationToken ct);
+
+    /// <summary>Há aplicação ou resgate aberto em "A conferir" numa dessas contas (segura o rendimento, decisão 3).</summary>
+    Task<bool> TemMovimentoAConferirAsync(IReadOnlyCollection<Guid> contasIds, CancellationToken ct);
+
+    /// <summary>O valor (negativo) da diferença negativa aberta em "A conferir" nessa conta, ou 0 sem nenhuma (ajuste da D21).</summary>
+    Task<long> DiferencaNegativaAbertaAsync(Guid contaId, CancellationToken ct);
 }

@@ -50,6 +50,30 @@ internal sealed class Vinculo : Entidade, ICasalScoped
     /// <summary>Grupo nascido antes da regra "só ACTIVE": a próxima sincronização refaz o saldo inicial dele (D22, V0019).</summary>
     public bool RefazerSaldoInicial { get; private set; }
 
+    /// <summary>Só aplicação: o valor dela já está no saldo inicial do grupo (D21, E6). Falso: o primeiro valor ajusta o saldo inicial.</summary>
+    public bool NoSaldoInicial { get; private set; }
+
+    /// <summary>
+    /// Só aplicação: o saldo inicial absoluto que o grupo deve ter com ela dentro (D21), gravado antes de pedir ao Contas. Não
+    /// nulo = ajuste pedido e ainda não concluído: a próxima sincronização pede o mesmo valor, sem somar (revisão da E6, achado 1).
+    /// </summary>
+    public long? SaldoInicialAlvoCentavos { get; private set; }
+
+    /// <summary>O valor da aplicação entrou (ou não) no saldo inicial do grupo: no nascimento, na correção da D22 ou no ajuste da D21.</summary>
+    public void MarcarNoSaldoInicial(bool entrou)
+    {
+        if (Tipo != TipoDeVinculo.Investimento) throw new InvalidOperationException("Só aplicação entra no saldo inicial do grupo.");
+        NoSaldoInicial = entrou;
+        SaldoInicialAlvoCentavos = null;
+    }
+
+    /// <summary>D21: o primeiro valor desta aplicação vai ajustar o saldo inicial do grupo para este alvo absoluto.</summary>
+    public void PedirAjusteDoSaldoInicial(long alvoCentavos)
+    {
+        if (Tipo != TipoDeVinculo.Investimento || NoSaldoInicial) throw new InvalidOperationException("Só aplicação fora do saldo inicial.");
+        SaldoInicialAlvoCentavos = alvoCentavos;
+    }
+
     private Vinculo() { }
 
     public static Vinculo Criar(Guid casalId, Guid itemId, string tipo, string idExterno, Guid? contaId, byte[]? identidadeHmac)
