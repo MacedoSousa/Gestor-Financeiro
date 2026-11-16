@@ -1369,6 +1369,11 @@ public class SincronizacaoTests(PostgresFixture pg)
 
         Assert.Equal("TRANSFERENCIA", await EscalarAsync<string>(c.Banco, "SELECT natureza FROM lancamentos.transacoes WHERE id_externo = 'tx-aplicacao'"));
         Assert.Equal(0L, await EscalarAsync<long>(c.Banco, "SELECT count(*) FROM lancamentos.itens_a_conferir WHERE estado = 'ABERTO'"));
+        Assert.Equal("1|100000", await EscalarAsync<string>(c.Banco,
+            $"SELECT count(*) || '|' || sum(valor_centavos) FROM lancamentos.transacoes WHERE conta_id = '{grupo}'"));
+        await SincronizarOkAsync(c, item);
+        Assert.Equal(1L, await EscalarAsync<long>(c.Banco, $"SELECT count(*) FROM lancamentos.transacoes WHERE conta_id = '{grupo}'"));
+        Assert.Equal(0L, await EscalarAsync<long>(c.Banco, "SELECT count(*) FROM lancamentos.itens_a_conferir WHERE estado = 'ABERTO'"));
     }
 
     /// <summary>D24, Q3/Q4: grupo sem ponto de partida leva a diferença acumulada uma vez para "A conferir", e ela não vira rendimento.</summary>
@@ -1496,5 +1501,161 @@ public class SincronizacaoTests(PostgresFixture pg)
         await SincronizarOkAsync(c, item);
 
         Assert.Equal(0L, await EscalarAsync<long>(c.Banco, $"SELECT count(*) FROM lancamentos.transacoes WHERE conta_id = '{grupo}'"));
+    }
+
+    // ------------------------------------------------------------------ Revisão do E6b, rodada 1
+
+    /// <summary>Grupo sem ponto de partida e com aplicação nova, para a rodada 1 do E6b.</summary>
+    private static async Task<(Guid Item, string ItemPluggy, Guid Grupo)> GrupoSemPartidaAsync(Ctx c)
+    {
+        var r = await NascerComGrupoAsync(c);
+        await ExecutarAsync(c.Banco, "UPDATE integracoes.vinculos SET partida_em = NULL WHERE tipo = 'INVESTIMENTO'");
+        return r;
+    }
+
+    /// <summary>B2: o ponto de partida espera o aporte em "A conferir" (a diferença acumulada não leva o dinheiro do aporte).</summary>
+    [Fact]
+    public async Task Ponto_de_partida_espera_o_aporte_aberto()
+    {
+        await using var c = await IniciarAsync();
+        var (item, itemPluggy, _) = await GrupoSemPartidaAsync(c);
+        c.Pluggy.CadastrarTransacao(Corrente.Id, Tx("tx-aplicacao", "2026-11-05", -100_000, descricao: "APLICACAO CDB", categoria: "03000000"));
+        c.Pluggy.AtualizarInvestimento(itemPluggy, new InvestimentoPluggy("cdb-sintetico-1", "FIXED_INCOME", "CDB", "CDB 110%", 2_100_000));
+
+        await SincronizarOkAsync(c, item);
+
+        Assert.Equal(0L, await EscalarAsync<long>(c.Banco, "SELECT count(*) FROM lancamentos.itens_a_conferir WHERE tipo = 'DIFERENCA_ACUMULADA'"));
+        Assert.Equal(2L, await EscalarAsync<long>(c.Banco, "SELECT count(*) FROM integracoes.vinculos WHERE tipo = 'INVESTIMENTO' AND partida_em IS NULL"));
+    }
+
+    /// <summary>B3: aplicação nova num grupo de antes da E6 não dá o ponto de partida ao grupo; a diferença acumulada abre.</summary>
+    [Fact]
+    public async Task Aplicacao_nova_em_grupo_sem_partida_nao_tira_a_diferenca_acumulada()
+    {
+        await using var c = await IniciarAsync();
+        var (item, itemPluggy, grupo) = await GrupoSemPartidaAsync(c);
+        c.Pluggy.AtualizarInvestimento(itemPluggy, new InvestimentoPluggy("cdb-sintetico-1", "FIXED_INCOME", "CDB", "CDB 110%", 2_010_000));
+        c.Pluggy.CadastrarInvestimento(itemPluggy, new InvestimentoPluggy("cdb-sintetico-3", "FIXED_INCOME", "CDB", "CDB 130%", 100_000));
+        await ConfirmarGrupoAsync(c, item, terceiro: "cdb-sintetico-3");
+
+        await SincronizarOkAsync(c, item);
+
+        Assert.Equal(1L, await EscalarAsync<long>(c.Banco, "SELECT count(*) FROM lancamentos.itens_a_conferir WHERE tipo = 'DIFERENCA_ACUMULADA'"));
+        Assert.Equal(0L, await EscalarAsync<long>(c.Banco, $"SELECT count(*) FROM lancamentos.transacoes WHERE conta_id = '{grupo}'"));
+    }
+
+    /// <summary>B4: o aporte resolvido antes de a aplicação nova aparecer fecha a aplicação nova pelo "É aporte" da corrente, sem dobrar.</summary>
+    [Fact]
+    public async Task Aplicacao_nova_depois_do_aporte_resolvido_reconhece_o_aporte()
+    {
+        await using var c = await IniciarAsync();
+        var (item, itemPluggy, grupo) = await NascerComGrupoAsync(c);
+        await SincronizarOkAsync(c, item);
+        c.Relogio.Agora = c.Relogio.Agora.AddDays(1);
+        c.Pluggy.CadastrarTransacao(Corrente.Id, Tx("tx-aplicacao", "2026-11-06", -100_000, descricao: "APLICACAO CDB", categoria: "03000000"));
+        await SincronizarOkAsync(c, item);
+        var aporte = await EscalarAsync<Guid>(c.Banco, "SELECT id FROM lancamentos.itens_a_conferir WHERE tipo = 'APORTE_OU_RESGATE'");
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await c.Ana.PostAsJsonAsync($"/api/v1/a-conferir/{aporte}/resolucao", new { opcao = "APORTE", contaId = grupo })).StatusCode);
+        c.Pluggy.CadastrarInvestimento(itemPluggy, new InvestimentoPluggy("cdb-sintetico-3", "FIXED_INCOME", "CDB", "CDB 130%", 100_000));
+        await ConfirmarGrupoAsync(c, item, terceiro: "cdb-sintetico-3");
+        await SincronizarOkAsync(c, item);
+        var nova = await EscalarAsync<Guid>(c.Banco, "SELECT id FROM lancamentos.itens_a_conferir WHERE tipo = 'APLICACAO_NOVA'");
+
+        var r = await c.Ana.PostAsJsonAsync($"/api/v1/a-conferir/{nova}/resolucao", new { opcao = "APORTE", contaId = await ContaAsync(c, Corrente.Id) });
+
+        Assert.Equal(HttpStatusCode.NoContent, r.StatusCode);
+        Assert.Equal("1|100000", await EscalarAsync<string>(c.Banco,
+            $"SELECT count(*) || '|' || sum(valor_centavos) FROM lancamentos.transacoes WHERE conta_id = '{grupo}'"));
+        await SincronizarOkAsync(c, item);
+        Assert.Equal(0L, await EscalarAsync<long>(c.Banco, "SELECT count(*) FROM lancamentos.itens_a_conferir WHERE estado = 'ABERTO'"));
+    }
+
+    /// <summary>B5: aporte de conta manual na aplicação nova cria as duas pernas; sem débito na corrente, 409.</summary>
+    [Fact]
+    public async Task Aplicacao_nova_de_conta_manual_e_sem_debito()
+    {
+        await using var c = await IniciarAsync();
+        var (item, itemPluggy, grupo) = await NascerComGrupoAsync(c);
+        await SincronizarOkAsync(c, item);
+        c.Pluggy.CadastrarInvestimento(itemPluggy, new InvestimentoPluggy("cdb-sintetico-3", "FIXED_INCOME", "CDB", "CDB 130%", 100_000));
+        await ConfirmarGrupoAsync(c, item, terceiro: "cdb-sintetico-3");
+        await SincronizarOkAsync(c, item);
+        var nova = await EscalarAsync<Guid>(c.Banco, "SELECT id FROM lancamentos.itens_a_conferir WHERE tipo = 'APLICACAO_NOVA'");
+        var semDebito = await c.Ana.PostAsJsonAsync($"/api/v1/a-conferir/{nova}/resolucao", new { opcao = "APORTE", contaId = await ContaAsync(c, Corrente.Id) });
+        Assert.Equal(HttpStatusCode.Conflict, semDebito.StatusCode);
+        Assert.Equal("Não achei, nessa conta, um débito do mesmo valor até 5 dias antes ou depois da aplicação. Escolha outra conta, ou resolva pela aplicação na conta de origem.",
+            (await JsonAsync(semDebito)).GetProperty("title").GetString());
+        var r = await c.Ana.PostAsJsonAsync("/api/v1/contas", new { tipo = "DINHEIRO", apelido = "Carteira", saldoInicialCentavos = 0L, saldoInicialEm = "2026-01-01" });
+        Assert.Equal(HttpStatusCode.Created, r.StatusCode);
+        var carteira = await EscalarAsync<Guid>(c.Banco, "SELECT id FROM contas.contas WHERE apelido = 'Carteira'");
+
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await c.Ana.PostAsJsonAsync($"/api/v1/a-conferir/{nova}/resolucao", new { opcao = "APORTE", contaId = carteira })).StatusCode);
+
+        Assert.Equal($"SISTEMA|TRANSFERENCIA|-100000|{carteira};SISTEMA|TRANSFERENCIA|100000|{grupo}", await EscalarAsync<string>(c.Banco,
+            "SELECT string_agg(origem || '|' || natureza || '|' || valor_centavos || '|' || conta_id, ';' ORDER BY valor_centavos) " +
+            "FROM lancamentos.transacoes WHERE id_externo LIKE 'aporte:%'"));
+        Assert.Equal(1L, await EscalarAsync<long>(c.Banco, "SELECT count(DISTINCT grupo_id) FROM lancamentos.transacoes WHERE id_externo LIKE 'aporte:%'"));
+        await SincronizarOkAsync(c, item);
+        Assert.Equal(0L, await EscalarAsync<long>(c.Banco, "SELECT count(*) FROM lancamentos.itens_a_conferir WHERE estado = 'ABERTO'"));
+    }
+
+    /// <summary>B1: com o saldo inicial já no alvo (o ajuste caiu antes de fechar o item), "é rendimento" é recusado e não lança.</summary>
+    [Fact]
+    public async Task Rendimento_depois_do_ajuste_ja_aplicado_e_recusado()
+    {
+        await using var c = await IniciarAsync();
+        var (item, itemPluggy, grupo) = await GrupoSemPartidaAsync(c);
+        c.Pluggy.AtualizarInvestimento(itemPluggy, new InvestimentoPluggy("cdb-sintetico-1", "FIXED_INCOME", "CDB", "CDB 110%", 2_010_000));
+        await SincronizarOkAsync(c, item);
+        var acumulada = await EscalarAsync<Guid>(c.Banco, "SELECT id FROM lancamentos.itens_a_conferir");
+        await ExecutarAsync(c.Banco, $"UPDATE contas.contas SET saldo_inicial_centavos = 2510050 WHERE id = '{grupo}'");
+
+        var r = await c.Ana.PostAsJsonAsync($"/api/v1/a-conferir/{acumulada}/resolucao", new { opcao = "RENDIMENTO" });
+
+        Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        Assert.Equal(0L, await EscalarAsync<long>(c.Banco, $"SELECT count(*) FROM lancamentos.transacoes WHERE conta_id = '{grupo}'"));
+        Assert.Equal("RESOLVIDO|AJUSTAR_SALDO_INICIAL", await EscalarAsync<string>(c.Banco, "SELECT estado || '|' || resolucao FROM lancamentos.itens_a_conferir"));
+    }
+
+    /// <summary>D4: ajustar o saldo inicial de um grupo arquivado é recusado (409) e o item continua aberto.</summary>
+    [Fact]
+    public async Task Ajustar_o_saldo_inicial_de_grupo_arquivado_e_recusado()
+    {
+        await using var c = await IniciarAsync();
+        var (item, itemPluggy, grupo) = await GrupoSemPartidaAsync(c);
+        c.Pluggy.AtualizarInvestimento(itemPluggy, new InvestimentoPluggy("cdb-sintetico-1", "FIXED_INCOME", "CDB", "CDB 110%", 2_010_000));
+        await SincronizarOkAsync(c, item);
+        var acumulada = await EscalarAsync<Guid>(c.Banco, "SELECT id FROM lancamentos.itens_a_conferir");
+        await ExecutarAsync(c.Banco, $"UPDATE contas.contas SET arquivada = true WHERE id = '{grupo}'");
+
+        var r = await c.Ana.PostAsJsonAsync($"/api/v1/a-conferir/{acumulada}/resolucao", new { opcao = "AJUSTAR_SALDO_INICIAL" });
+
+        Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        Assert.Equal(2_500_050, await EscalarAsync<long>(c.Banco, $"SELECT saldo_inicial_centavos FROM contas.contas WHERE id = '{grupo}'"));
+        Assert.Equal("ABERTO", await EscalarAsync<string>(c.Banco, "SELECT estado FROM lancamentos.itens_a_conferir"));
+    }
+
+    /// <summary>Testador do E6b, Bloqueia 1: aporte com débito de antes do saldo inicial entra no saldo do grupo (não vira rendimento).</summary>
+    [Fact]
+    public async Task Aporte_com_debito_anterior_ao_saldo_inicial_entra_no_saldo_do_grupo()
+    {
+        await using var c = await IniciarAsync();
+        c.Pluggy.CadastrarTransacao(Corrente.Id, Tx("tx-aplicacao", "2026-11-03", -100_000, descricao: "APLICACAO CDB", categoria: "03000000"));
+        var (item, itemPluggy, grupo) = await NascerComGrupoAsync(c);
+        await SincronizarOkAsync(c, item);
+        c.Pluggy.CadastrarInvestimento(itemPluggy, new InvestimentoPluggy("cdb-sintetico-3", "FIXED_INCOME", "CDB", "CDB 130%", 100_000));
+        await ConfirmarGrupoAsync(c, item, terceiro: "cdb-sintetico-3");
+        await SincronizarOkAsync(c, item);
+        var aporte = await EscalarAsync<Guid>(c.Banco, "SELECT id FROM lancamentos.itens_a_conferir WHERE tipo = 'APORTE_OU_RESGATE'");
+
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await c.Ana.PostAsJsonAsync($"/api/v1/a-conferir/{aporte}/resolucao", new { opcao = "APORTE", contaId = grupo })).StatusCode);
+        await SincronizarOkAsync(c, item);
+
+        Assert.Equal(0L, await EscalarAsync<long>(c.Banco, $"SELECT count(*) FROM lancamentos.transacoes WHERE conta_id = '{grupo}' AND natureza = 'RECEITA'"));
+        Assert.Equal("2026-11-05", await EscalarAsync<string>(c.Banco,
+            $"SELECT data::text FROM lancamentos.transacoes WHERE conta_id = '{grupo}' AND natureza = 'TRANSFERENCIA'"));
     }
 }

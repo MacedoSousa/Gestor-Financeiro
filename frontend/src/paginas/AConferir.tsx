@@ -53,12 +53,12 @@ function ItemDaCaixa({ item, contas, categorias, aoResolver }: { item: ItemAConf
     try {
       await resolverItem(item.id, opcao, pede === "conta" ? escolha : null, pede === "categoria" ? escolha : null);
       if (opcao === "DEIXAR_PARA_DEPOIS") {
-        setAviso(textoDaResolucao(opcao));
+        setAviso(textoDaResolucao(opcao, item.tipo));
         // O item fica: o foco volta ao botão (o fieldset desabilitado durante o envio o tinha tirado).
         requestAnimationFrame(() => botao.current?.focus());
         return;
       }
-      aoResolver(textoDaResolucao(opcao));
+      aoResolver(textoDaResolucao(opcao, item.tipo));
       await Promise.all(
         ["a-conferir", "lancamentos", "a-revisar", "visao-geral", "saldos"].map((chave) => consultas.invalidateQueries({ queryKey: [chave] })),
       );
@@ -113,7 +113,7 @@ function ItemDaCaixa({ item, contas, categorias, aoResolver }: { item: ItemAConf
                     setAviso(undefined);
                   }}
                 />
-                {rotuloDaOpcao(o)}
+                {rotuloDaOpcao(o, item.tipo)}
               </label>
             ))}
           </div>
@@ -135,7 +135,9 @@ function ItemDaCaixa({ item, contas, categorias, aoResolver }: { item: ItemAConf
               opcoes={[{ valor: "", rotulo: pede === "conta" ? "Escolha a conta" : "Escolha a categoria" }, ...escolhas]}
               nota={
                 pede === "conta" && escolhas.length === 0
-                  ? "Nenhuma conta serve. Crie uma conta de poupança ou investimento em Contas."
+                  ? item.tipo === "APLICACAO_NOVA"
+                    ? "Nenhuma conta serve. O aporte sai de uma conta corrente, poupança ou dinheiro."
+                    : "Nenhuma conta serve. Crie uma conta de poupança ou investimento em Contas."
                   : pede === "conta"
                     ? avisoDaConta(opcao, escolha, contas, item.tipo)
                     : undefined
@@ -212,6 +214,11 @@ export function AConferir() {
             <p className="cartao-nota" style={{ margin: 0 }}>
               Transferência entre as contas de vocês e pagamento de fatura são reconhecidos sozinhos quando o outro lado chega do banco. O
               que fica sem par, a aplicação e o resgate vêm para cá.
+            </p>
+            <p className="cartao-nota" style={{ margin: 0 }}>
+              No investimento, a sincronização compara o banco com o sistema: o que rendeu entra sozinho como rendimento; o que o banco
+              mostra a menos vem para cá (IR, IOF ou taxa) e some se o banco voltar ao valor. A aplicação nova num grupo é aporte: diga de
+              qual conta saiu. A diferença que já existia antes desta versão vem uma vez só: é rendimento ou ajuste do saldo inicial.
             </p>
             <p className="cartao-nota" style={{ margin: 0 }}>
               Transferência, aporte e resgate não contam no orçamento. Nada é apagado: o que você resolve sai daqui e fica guardado.

@@ -75,6 +75,13 @@ internal sealed class ItemAConferir : Entidade, ICasalScoped
         Data = data;
     }
 
+    /// <summary>A linha que resolveu o item (a perna do grupo que veio do aporte da aplicação nova), para nenhuma outra a usar.</summary>
+    public void VincularLinha(Guid transacaoId)
+    {
+        if (!Aberto) throw new InvalidOperationException("Item resolvido não muda.");
+        TransacaoId = transacaoId;
+    }
+
     public void Resolver(string resolucao)
     {
         if (!Aberto) throw new InvalidOperationException("Item já resolvido.");

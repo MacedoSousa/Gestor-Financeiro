@@ -210,6 +210,9 @@ internal sealed partial class Sincronizacao(
         return new Importada(resumo.Criados, resumo.Atualizados, janela);
     }
 
+    /// <summary>O grupo tem ponto de partida (D24, Q3/Q4): alguma aplicação do nascimento dele o tem (não a que entrou depois).</summary>
+    private static bool GrupoTemPartida(IEnumerable<Vinculo> membros) => membros.Any(m => m.NoNascimento && m.PartidaEm is not null);
+
     /// <summary>
     /// D21, primeira metade (revisão da E6, achados 1 e 5): na trava do casal, com o saldo inicial do grupo relido sob ela, grava
     /// e confirma o alvo absoluto do saldo inicial nas aplicações ativas com valor que ainda estão fora dele. A conferência, a
@@ -261,14 +264,12 @@ internal sealed partial class Sincronizacao(
             .ToListAsync(ct);
         var membrosDosGrupos = desteItem.Concat(deOutrosItems).ToList();
         var segurados = await GruposSeguradosAsync(membrosDosGrupos, ct);
-        // O saldo do sistema, lido sob a trava do casal: o rendimento e o ajuste de outro item do grupo já entraram.
-        var sistema = (await saldos.SaldosAsync(hoje, ct)).ToDictionary(s => s.ContaId, s => s.SaldoCentavos);
         foreach (var membros in membrosDosGrupos.GroupBy(v => v.ContaId!.Value))
         {
             var lista = membros.ToList();
             if (segurados.Contains(membros.Key) || lista.Any(m => m.RefazerSaldoInicial || m.SaldoInicialAlvoCentavos is not null)) continue;
             // D24: grupo sem ponto de partida (de antes da E6) ou com a diferença acumulada ou uma aplicação nova em aberto espera.
-            if (!lista.Any(m => m.PartidaEm is not null) || await importacao.GrupoEsperaAsync(membros.Key, ct)) continue;
+            if (!GrupoTemPartida(lista) || await importacao.GrupoEsperaAsync(membros.Key, ct)) continue;
             // D24, Q1: só a aplicação que estava no nascimento (pendente ou sem valor) ajusta o saldo inicial, pelo valor dela.
             var novas = lista.Where(m => m.NoNascimento && m.SituacaoBanco == SituacaoDaAplicacao.Ativa && m.ValorBancoCentavos is not null
                                          && !m.NoSaldoInicial).ToList();
@@ -366,8 +367,15 @@ internal sealed partial class Sincronizacao(
             // D24, Q3/Q4: grupo de antes da E6 (sem ponto de partida). A primeira leitura com o valor do grupo é o ponto de
             // partida: o que está no banco agora conta como decidido, e a diferença acumulada vai uma vez para "A conferir"
             // ("Diferença até DD/MM"), nunca como rendimento automático.
-            if (!refazendo && !arquivado && !lista.Any(m => m.PartidaEm is not null))
+            if (!refazendo && !arquivado && !GrupoTemPartida(lista))
             {
+                // Com aplicação ou resgate em "A conferir", o dinheiro em trânsito entraria na diferença acumulada e de novo
+                // pelo aporte resolvido: o ponto de partida espera (revisão do E6b, B2).
+                if (segurado)
+                {
+                    foreach (var m in lista) m.ConferirGrupo(null);
+                    continue;
+                }
                 if (valor is { } doBancoNaPartida)
                 {
                     foreach (var m in lista)

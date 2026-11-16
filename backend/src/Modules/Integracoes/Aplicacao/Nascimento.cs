@@ -209,6 +209,9 @@ internal sealed class Nascimento(
             foreach (var m in membros)
             {
                 var vinculo = Existente(m.IdExterno!);
+                // Já era deste grupo (segunda aba, D18)? A que chega agora num grupo nascido é aplicação nova (D24, Q1), mesmo
+                // que tenha estado antes num grupo que não chegou a nascer (revisão do E6b, D3).
+                var eraDoGrupo = vinculo?.ContaId == contaId;
                 if (vinculo is null)
                 {
                     vinculo = Vinculo.Criar(a.Item.CasalId, a.Item.Id, TipoDeVinculo.Investimento, m.IdExterno!, contaId, null);
@@ -227,11 +230,13 @@ internal sealed class Nascimento(
                     vinculo.MarcarNoSaldoInicial(doBancoAgora.Ativa && doBancoAgora.SaldoCentavos is not null);
                     vinculo.MarcarPartida(hojeEmSaoPaulo); // nasce agora: o ponto de partida é o nascimento (D24, Q3/Q4)
                 }
-                else if (vinculo.PartidaEm is null && vinculo.SituacaoBanco is null)
+                else if (!eraDoGrupo)
                 {
-                    // Aplicação nova num grupo que já nasceu: o valor dela é aporte, vai para "A conferir" (D24, Q1).
+                    // Aplicação nova num grupo que já nasceu: o valor dela é aporte, vai para "A conferir" (D24, Q1). O ponto de
+                    // partida é do grupo (das aplicações do nascimento): ela não o dá a um grupo de antes da E6 (revisão do E6b, B3).
                     vinculo.MarcarForaDoNascimento();
-                    vinculo.MarcarPartida(hojeEmSaoPaulo);
+                    vinculo.MarcarNoSaldoInicial(false);
+                    if (deInvestimento.Any(v => v.ContaId == contaId && v.NoNascimento && v.PartidaEm is not null)) vinculo.MarcarPartida(hojeEmSaoPaulo);
                 }
                 doGrupo.Add(vinculo.Id);
             }

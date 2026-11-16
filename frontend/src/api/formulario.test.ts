@@ -38,7 +38,10 @@ describe("títulos da API que vão para a tela", () => {
       "O outro lado ainda não veio do banco nessa conta. Tente depois da próxima sincronização.",
       "Há mais de um lançamento que pode ser o outro lado nessa conta. Resolva pelo extrato.",
       "Este lançamento já não está disponível. Atualize a página.",
-      "O débito do aporte ainda não veio do banco nessa conta. Tente depois da próxima sincronização.",
+      "Não achei, nessa conta, um débito do mesmo valor até 5 dias antes ou depois da aplicação. Escolha outra conta, ou resolva pela aplicação na conta de origem.",
+      "Este item já foi resolvido. Atualize a página.",
+      "O grupo foi arquivado ou não vem mais do banco. Atualize a página.",
+      "O saldo inicial deste grupo já foi ajustado com esta diferença. Atualize a página.",
     ])
       expect(await mensagem(409, { title: titulo })).toBe(titulo);
   });

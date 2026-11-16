@@ -41,7 +41,8 @@ const ROTULOS: Record<string, string> = {
   DEIXAR_PARA_DEPOIS: "Deixar para depois",
 };
 
-export const rotuloDaOpcao = (opcao: string): string => ROTULOS[opcao] ?? opcao;
+export const rotuloDaOpcao = (opcao: string, tipoDoItem?: string): string =>
+  tipoDoItem === "APLICACAO_NOVA" && opcao === "APORTE" ? "Veio de uma conta (aporte)" : (ROTULOS[opcao] ?? opcao);
 
 export function oQuePede(opcao: string): Pede {
   if (opcao === "TRANSFERENCIA" || opcao === "APORTE" || opcao === "RESGATE") return "conta";
@@ -53,7 +54,8 @@ export function oQuePede(opcao: string): Pede {
 export function contasDaOpcao<C extends ContaBasica>(opcao: string, contaDoItem: string, contas: readonly C[], tipoDoItem?: string): C[] {
   if (oQuePede(opcao) !== "conta") return [];
   // D24, Q1: a aplicação nova é aporte de uma conta do casal (de onde saiu o dinheiro), não de outro investimento.
-  if (tipoDoItem === "APLICACAO_NOVA") return contas.filter((c) => !c.arquivada && c.id !== contaDoItem && c.tipo !== "INVESTIMENTO");
+  if (tipoDoItem === "APLICACAO_NOVA")
+    return contas.filter((c) => !c.arquivada && c.id !== contaDoItem && c.tipo !== "INVESTIMENTO" && c.tipo !== "CARTAO");
   return contas.filter(
     (c) => !c.arquivada && c.id !== contaDoItem && (opcao === "TRANSFERENCIA" || c.tipo === "POUPANCA" || c.tipo === "INVESTIMENTO"),
   );
@@ -91,7 +93,8 @@ export function categoriasDaOpcao<C extends CategoriaBasica>(opcao: string, cate
   return categorias.filter((c) => !c.arquivada && c.tipo === tipo);
 }
 
-export function textoDaResolucao(opcao: string): string {
+export function textoDaResolucao(opcao: string, tipoDoItem?: string): string {
+  if (tipoDoItem === "APLICACAO_NOVA" && opcao === "APORTE") return "Resolvido: a aplicação nova entrou como aporte e não conta no orçamento.";
   switch (opcao) {
     case "TRANSFERENCIA":
       return "Resolvido: virou transferência e não conta no orçamento.";

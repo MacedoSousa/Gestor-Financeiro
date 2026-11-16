@@ -29,7 +29,11 @@ internal sealed class Pareamento(LancamentosDbContext db, IConsultaDeContas cont
     /// O outro lado não vem do banco (conta manual, D9; cartão não ligado, D10; o grupo de investimento, D12): o sistema o
     /// cria, origem SISTEMA, chave par:&lt;id&gt;, com o valor oposto e a mesma data. Repetir não cria outro.
     /// </summary>
-    public async Task<Transacao> CriarParManualAsync(Transacao importada, ContaResumo destino, CancellationToken ct)
+    /// <param name="dataMinima">
+    /// O saldo inicial do grupo de investimento: a perna dele nunca fica antes (não entraria no saldo, e o valor viraria
+    /// rendimento; testador do E6b, Bloqueia 1).
+    /// </param>
+    public async Task<Transacao> CriarParManualAsync(Transacao importada, ContaResumo destino, CancellationToken ct, DateOnly? dataMinima = null)
     {
         var chave = ChaveDoPar(importada.Id);
         var existente = await db.Transacoes.FirstOrDefaultAsync(t => t.Origem == OrigemDaTransacao.Sistema && t.IdExterno == chave, ct);
@@ -37,8 +41,9 @@ internal sealed class Pareamento(LancamentosDbContext db, IConsultaDeContas cont
         if (destino.Id == importada.ContaId) throw new InvalidOperationException("O par é de outra conta.");
 
         var grupo = Guid.CreateVersion7();
-        var lado = Transacao.CriarDoSistema(importada.CasalId, destino.Id, null, importada.Data, -importada.ValorCentavos,
-            NaturezaDaTransacao.Transferencia, importada.LerDescricao(cofre), chave, grupo, contas.VencimentoDaFatura(destino, importada.Data), cofre);
+        var data = dataMinima is { } minima && minima > importada.Data ? minima : importada.Data;
+        var lado = Transacao.CriarDoSistema(importada.CasalId, destino.Id, null, data, -importada.ValorCentavos,
+            NaturezaDaTransacao.Transferencia, importada.LerDescricao(cofre), chave, grupo, contas.VencimentoDaFatura(destino, data), cofre);
         importada.VirarPernaDeTransferencia(grupo);
         db.Transacoes.Add(lado);
         return lado;
@@ -48,13 +53,15 @@ internal sealed class Pareamento(LancamentosDbContext db, IConsultaDeContas cont
     /// D24, Q1: aporte de uma conta manual numa aplicação nova: o sistema cria as duas pernas (aporte:&lt;item&gt;:origem e
     /// :grupo), origem SISTEMA. Repetir não cria outras (o item só se resolve uma vez; a chave é única por item).
     /// </summary>
-    public void CriarAporteManual(Guid casalId, ContaResumo origem, ContaResumo grupo, long valor, DateOnly data, Guid itemId)
+    public Transacao CriarAporteManual(Guid casalId, ContaResumo origem, ContaResumo grupo, long valor, DateOnly data, Guid itemId)
     {
         var par = Guid.CreateVersion7();
         db.Transacoes.Add(Transacao.CriarDoSistema(casalId, origem.Id, null, data, -valor, NaturezaDaTransacao.Transferencia,
             "Aporte no investimento", $"aporte:{itemId:D}:origem", par, contas.VencimentoDaFatura(origem, data), cofre));
-        db.Transacoes.Add(Transacao.CriarDoSistema(casalId, grupo.Id, null, data, valor, NaturezaDaTransacao.Transferencia,
-            "Aporte no investimento", $"aporte:{itemId:D}:grupo", par, null, cofre));
+        var noGrupo = Transacao.CriarDoSistema(casalId, grupo.Id, null, data, valor, NaturezaDaTransacao.Transferencia,
+            "Aporte no investimento", $"aporte:{itemId:D}:grupo", par, null, cofre);
+        db.Transacoes.Add(noGrupo);
+        return noGrupo;
     }
 }
 

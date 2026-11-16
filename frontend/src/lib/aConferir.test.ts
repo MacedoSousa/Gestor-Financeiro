@@ -102,7 +102,9 @@ describe("A conferir (Tarefas 6.1 e 6.2)", () => {
   });
 
   it("D24, Q1: o aporte da aplicação nova vem de uma conta que não é investimento", () => {
-    expect(contasDaOpcao("APORTE", "cdb", contas, "APLICACAO_NOVA").map((c) => c.id)).toEqual(["corrente", "cartao", "dinheiro", "poupanca"]);
+    expect(contasDaOpcao("APORTE", "cdb", contas, "APLICACAO_NOVA").map((c) => c.id)).toEqual(["corrente", "dinheiro", "poupanca"]);
+    expect(rotuloDaOpcao("APORTE", "APLICACAO_NOVA")).toBe("Veio de uma conta (aporte)");
+    expect(textoDaResolucao("APORTE", "APLICACAO_NOVA")).toBe("Resolvido: a aplicação nova entrou como aporte e não conta no orçamento.");
     const ligada = (id: string, tipo: string) => ({ id, tipo, arquivada: false, ligada: true });
     expect(avisoDaConta("APORTE", "corrente", [ligada("corrente", "CORRENTE")], "APLICACAO_NOVA")).toBe(
       "Essa conta vem do banco: o débito do aporte precisa já ter chegado.",

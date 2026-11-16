@@ -778,4 +778,33 @@ public class AConferirTests(PostgresFixture pg)
         Assert.Equal("RECEITA|4000", await EscalarAsync<string>(c.Banco,
             $"SELECT natureza || '|' || valor_centavos FROM lancamentos.transacoes WHERE conta_id = '{c.Grupo}'"));
     }
+
+    /// <summary>Revisão do E6b, D5: com aporte ou resgate aberto, a diferença negativa só oferece "deixar para depois".</summary>
+    [Fact]
+    public async Task Diferenca_negativa_com_aporte_aberto_so_espera()
+    {
+        await using var c = await IniciarAsync();
+        await SaldoDoBancoAsync(c, 990_000);
+        await ImportarAsync(c, c.Corrente, Linha("tx-resgate", 10_000, descricao: "RESGATE CDB", codigo: "03060000"));
+        await ReconhecerAsync(c);
+
+        var opcoes = (await JsonAsync(await c.Cliente.GetAsync("/api/v1/a-conferir"))).EnumerateArray()
+            .Single(i => i.GetProperty("tipo").GetString() == "DIFERENCA_NEGATIVA").GetProperty("opcoes").EnumerateArray().Select(o => o.GetString()).ToList();
+        Assert.Equal(["DEIXAR_PARA_DEPOIS"], opcoes);
+    }
+
+    /// <summary>Testador do E6b, achado 3: resolver na tela velha um item que o banco já fechou dá 409, não 204.</summary>
+    [Fact]
+    public async Task Item_fechado_pelo_banco_da_409_na_tela_velha()
+    {
+        await using var c = await IniciarAsync();
+        await SaldoDoBancoAsync(c, 990_000);
+        var item = await ItemAsync(c);
+        await SaldoDoBancoAsync(c, 1_000_000);
+
+        var r = await ResolverAsync(c, item, new { opcao = "DEIXAR_PARA_DEPOIS" });
+
+        Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        Assert.Equal("Este item já foi resolvido. Atualize a página.", (await JsonAsync(r)).GetProperty("title").GetString());
+    }
 }
