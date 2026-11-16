@@ -881,6 +881,77 @@ public class SincronizacaoTests(PostgresFixture pg)
         Assert.Equal(1L, await EscalarAsync<long>(c.Banco, $"SELECT count(*) FROM lancamentos.transacoes WHERE conta_id = '{grupo}'"));
     }
 
+    /// <summary>
+    /// Revisão da E6, rodada 3, achado 4 (limite de cima): aplicação nova no mesmo dia em que as antigas renderam entra pelo
+    /// valor dela; o que as antigas renderam continua sendo rendimento.
+    /// </summary>
+    [Fact]
+    public async Task Aplicacao_nova_no_dia_de_rendimento_entra_pelo_valor_dela_e_o_resto_e_rendimento()
+    {
+        await using var c = await IniciarAsync();
+        var (item, itemPluggy, grupo) = await NascerComGrupoAsync(c,
+            terceiro: new InvestimentoPluggy("cdb-sintetico-3", "FIXED_INCOME", "CDB", "CDB 130%", 100_000, "PENDING"));
+        await SincronizarOkAsync(c, item);
+        c.Pluggy.AtualizarInvestimento(itemPluggy, new InvestimentoPluggy("cdb-sintetico-1", "FIXED_INCOME", "CDB", "CDB 110%", 2_010_000));
+        c.Pluggy.AtualizarInvestimento(itemPluggy, new InvestimentoPluggy("cdb-sintetico-3", "FIXED_INCOME", "CDB", "CDB 130%", 100_000));
+
+        await SincronizarOkAsync(c, item);
+
+        Assert.Equal(2_600_050, await EscalarAsync<long>(c.Banco, $"SELECT saldo_inicial_centavos FROM contas.contas WHERE id = '{grupo}'"));
+        Assert.Equal("RECEITA|10000", await EscalarAsync<string>(c.Banco,
+            $"SELECT string_agg(natureza || '|' || valor_centavos, ';') FROM lancamentos.transacoes WHERE conta_id = '{grupo}'"));
+    }
+
+    /// <summary>
+    /// Revisão da E6, rodada 3, achados 2 e 4 (limite de baixo): com uma diferença negativa já aberta no grupo, a aplicação nova
+    /// entra pelo valor dela e a diferença aberta continua com o valor de antes (não é comida pelo ajuste).
+    /// </summary>
+    [Fact]
+    public async Task Aplicacao_nova_com_diferenca_negativa_aberta_entra_inteira()
+    {
+        await using var c = await IniciarAsync();
+        var (item, itemPluggy, grupo) = await NascerComGrupoAsync(c,
+            terceiro: new InvestimentoPluggy("cdb-sintetico-3", "FIXED_INCOME", "CDB", "CDB 130%", 100_000, "PENDING"));
+        c.Pluggy.AtualizarInvestimento(itemPluggy, new InvestimentoPluggy("cdb-sintetico-1", "FIXED_INCOME", "CDB", "CDB 110%", 1_990_000));
+        await SincronizarOkAsync(c, item);
+        c.Pluggy.AtualizarInvestimento(itemPluggy, new InvestimentoPluggy("cdb-sintetico-3", "FIXED_INCOME", "CDB", "CDB 130%", 100_000));
+
+        await SincronizarOkAsync(c, item);
+
+        Assert.Equal(2_600_050, await EscalarAsync<long>(c.Banco, $"SELECT saldo_inicial_centavos FROM contas.contas WHERE id = '{grupo}'"));
+        Assert.Equal("ABERTO|-10000", await EscalarAsync<string>(c.Banco,
+            $"SELECT string_agg(estado || '|' || valor_centavos, ';') FROM lancamentos.itens_a_conferir WHERE conta_id = '{grupo}'"));
+        Assert.Equal(0L, await EscalarAsync<long>(c.Banco, $"SELECT count(*) FROM lancamentos.transacoes WHERE conta_id = '{grupo}'"));
+    }
+
+    /// <summary>
+    /// Revisão da E6, rodada 3, achado 1: o grupo com aplicação de outro item espera também o aporte ou resgate desse outro item
+    /// em "A conferir" (nem ajuste da D21 nem rendimento), mesmo quando quem sincroniza é este item.
+    /// </summary>
+    [Fact]
+    public async Task Grupo_com_aplicacao_de_outro_item_espera_o_aporte_desse_item()
+    {
+        await using var c = await IniciarAsync();
+        var (item, _, grupo) = await NascerComGrupoAsync(c);
+        var casal = await EscalarAsync<Guid>(c.Banco, $"SELECT casal_id FROM contas.contas WHERE id = '{grupo}'");
+        Guid conexao = Guid.NewGuid(), outroItem = Guid.NewGuid(), correnteDoOutro = Guid.NewGuid();
+        await ExecutarAsync(c.Banco,
+            $"INSERT INTO integracoes.conexoes (id, casal_id, usuario_id, slot) VALUES ('{conexao}', '{casal}', '{Guid.NewGuid()}', 2); " +
+            "INSERT INTO integracoes.items (id, casal_id, conexao_id, item_id_cifrado, item_id_hmac, banco, estado) " +
+            $"VALUES ('{outroItem}', '{casal}', '{conexao}', '\\x01', '\\x02', 'Outro banco', 'ATIVO'); " +
+            "INSERT INTO integracoes.vinculos (id, casal_id, item_id, tipo, id_externo, conta_id) " +
+            $"VALUES ('{Guid.NewGuid()}', '{casal}', '{outroItem}', 'CONTA', 'corrente-de-outro-banco', '{correnteDoOutro}'); " +
+            "INSERT INTO integracoes.vinculos (id, casal_id, item_id, tipo, id_externo, conta_id, situacao_banco, valor_banco_centavos) " +
+            $"VALUES ('{Guid.NewGuid()}', '{casal}', '{outroItem}', 'INVESTIMENTO', 'cdb-de-outro-banco', '{grupo}', 'ATIVA', 100000); " +
+            "INSERT INTO lancamentos.itens_a_conferir (id, casal_id, tipo, chave, conta_id, valor_centavos, data) " +
+            $"VALUES ('{Guid.NewGuid()}', '{casal}', 'APORTE_OU_RESGATE', 'movimento:sintetico', '{correnteDoOutro}', -100000, '2026-11-05');");
+
+        await SincronizarOkAsync(c, item);
+
+        Assert.Equal(2_500_050, await EscalarAsync<long>(c.Banco, $"SELECT saldo_inicial_centavos FROM contas.contas WHERE id = '{grupo}'"));
+        Assert.Equal(0L, await EscalarAsync<long>(c.Banco, $"SELECT count(*) FROM lancamentos.transacoes WHERE conta_id = '{grupo}'"));
+    }
+
     /// <summary>Decisão 3: aplicação ou resgate aberto em "A conferir" segura só o rendimento dos grupos do mesmo item.</summary>
     [Fact]
     public async Task Aporte_pendente_segura_so_os_grupos_do_mesmo_item()

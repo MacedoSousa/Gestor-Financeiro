@@ -80,6 +80,11 @@ internal sealed class RendimentoAutomatico(LancamentosDbContext db, IUsuarioAtua
             contaId, null, diferenca, dia));
     }
 
+    public async Task<long> DiferencaNegativaAbertaAsync(Guid contaId, CancellationToken ct) =>
+        await db.ItensAConferir.AsNoTracking()
+            .Where(i => i.ContaId == contaId && i.Tipo == TipoDeItemAConferir.DiferencaNegativa && i.Estado == "ABERTO")
+            .Select(i => (long?)i.ValorCentavos).FirstOrDefaultAsync(ct) ?? 0;
+
     public Task<bool> TemMovimentoAConferirAsync(IReadOnlyCollection<Guid> contasIds, CancellationToken ct)
     {
         var ids = contasIds.ToList();

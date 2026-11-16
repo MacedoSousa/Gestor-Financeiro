@@ -68,4 +68,7 @@ public interface IImportacaoDeLancamentos
 
     /// <summary>Há aplicação ou resgate aberto em "A conferir" numa dessas contas (segura o rendimento, decisão 3).</summary>
     Task<bool> TemMovimentoAConferirAsync(IReadOnlyCollection<Guid> contasIds, CancellationToken ct);
+
+    /// <summary>O valor (negativo) da diferença negativa aberta em "A conferir" nessa conta, ou 0 sem nenhuma (ajuste da D21).</summary>
+    Task<long> DiferencaNegativaAbertaAsync(Guid contaId, CancellationToken ct);
 }

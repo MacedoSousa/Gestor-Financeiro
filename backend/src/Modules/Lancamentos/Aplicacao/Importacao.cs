@@ -179,6 +179,8 @@ internal sealed class Importacao(LancamentosDbContext db, IUsuarioAtual atual, I
     public Task<bool> TemMovimentoAConferirAsync(IReadOnlyCollection<Guid> contasIds, CancellationToken ct) =>
         rendimento.TemMovimentoAConferirAsync(contasIds, ct);
 
+    public Task<long> DiferencaNegativaAbertaAsync(Guid contaId, CancellationToken ct) => rendimento.DiferencaNegativaAbertaAsync(contaId, ct);
+
     /// <summary>Mesma conta (já filtrada), mesmo valor, data até 3 dias e descrição do banco parecida (a do casal não conta).</summary>
     private bool Par(Transacao pendente, Transacao definitiva) =>
         pendente.ValorCentavos == definitiva.ValorCentavos

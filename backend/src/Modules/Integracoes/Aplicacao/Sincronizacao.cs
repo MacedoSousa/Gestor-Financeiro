@@ -218,6 +218,27 @@ internal sealed partial class Sincronizacao(
     /// aporte resolvido em "A conferir" ou o saldo inicial antigo de um grupo não refeito, não entra de novo) e espera, como o
     /// rendimento, enquanto houver aplicação ou resgate deste item em "A conferir" (decisão 3).
     /// </summary>
+    /// <summary>
+    /// Decisão 3, por grupo (revisão da E6, rodada 3, achado 1): o grupo espera (nem ajuste da D21 nem rendimento) enquanto
+    /// houver aplicação ou resgate em "A conferir" nas contas de qualquer item que tem aplicação nele.
+    /// </summary>
+    private async Task<HashSet<Guid>> GruposSeguradosAsync(IReadOnlyList<Vinculo> membros, CancellationToken ct)
+    {
+        var items = membros.Select(m => m.ItemId).Distinct().ToList();
+        var contasPorItem = (await db.Vinculos.AsNoTracking()
+                .Where(v => items.Contains(v.ItemId) && v.Tipo == TipoDeVinculo.Conta && v.ContaId != null)
+                .Select(v => new { v.ItemId, ContaId = v.ContaId!.Value })
+                .ToListAsync(ct))
+            .ToLookup(x => x.ItemId, x => x.ContaId);
+        var segurados = new HashSet<Guid>();
+        foreach (var grupo in membros.GroupBy(m => m.ContaId!.Value))
+        {
+            var contasDoGrupo = grupo.Select(m => m.ItemId).Distinct().SelectMany(i => contasPorItem[i]).Distinct().ToList();
+            if (contasDoGrupo.Count > 0 && await importacao.TemMovimentoAConferirAsync(contasDoGrupo, ct)) segurados.Add(grupo.Key);
+        }
+        return segurados;
+    }
+
     private async Task PedirAjustesDoSaldoInicialAsync(AcessoAoItem a, LeituraDoBanco leitura, DateOnly hoje, CancellationToken ct)
     {
         db.ChangeTracker.Clear();
@@ -234,29 +255,26 @@ internal sealed partial class Sincronizacao(
             var ap = doBanco.GetValueOrDefault(v.IdExterno);
             v.RegistrarValorNoBanco(ap?.SaldoCentavos, ap?.Situacao ?? SituacaoDaAplicacao.Desconhecida);
         }
-        var contasDoItem = await db.Vinculos.AsNoTracking()
-            .Where(v => v.ItemId == a.Item.Id && v.Tipo == TipoDeVinculo.Conta && v.ContaId != null).Select(v => v.ContaId!.Value).ToListAsync(ct);
-        if (contasDoItem.Count > 0 && await importacao.TemMovimentoAConferirAsync(contasDoItem, ct))
-        {
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-            return;
-        }
         var grupos = desteItem.Select(v => v.ContaId!.Value).Distinct().ToList();
         var deOutrosItems = await db.Vinculos
             .Where(v => v.ItemId != a.Item.Id && v.Tipo == TipoDeVinculo.Investimento && v.ContaId != null && grupos.Contains(v.ContaId.Value))
             .ToListAsync(ct);
+        var membrosDosGrupos = desteItem.Concat(deOutrosItems).ToList();
+        var segurados = await GruposSeguradosAsync(membrosDosGrupos, ct);
         // O saldo do sistema, lido sob a trava do casal: o rendimento e o ajuste de outro item do grupo já entraram.
         var sistema = (await saldos.SaldosAsync(hoje, ct)).ToDictionary(s => s.ContaId, s => s.SaldoCentavos);
-        foreach (var membros in desteItem.Concat(deOutrosItems).GroupBy(v => v.ContaId!.Value))
+        foreach (var membros in membrosDosGrupos.GroupBy(v => v.ContaId!.Value))
         {
             var lista = membros.ToList();
-            if (lista.Any(m => m.RefazerSaldoInicial || m.SaldoInicialAlvoCentavos is not null)) continue;
+            if (segurados.Contains(membros.Key) || lista.Any(m => m.RefazerSaldoInicial || m.SaldoInicialAlvoCentavos is not null)) continue;
             var novas = lista.Where(m => m.SituacaoBanco == SituacaoDaAplicacao.Ativa && m.ValorBancoCentavos is not null && !m.NoSaldoInicial).ToList();
             if (novas.Count == 0 || Vinculo.ValorDoGrupo(lista) is not { } valorDoGrupo) continue;
             // Relido sob a trava do casal: outro item do mesmo grupo que ajustou antes já está somado (achado 5).
             if (await contas.ObterAsync(membros.Key, ct) is not { Ligada: true, Arquivada: false } grupo) continue;
-            var falta = valorDoGrupo - sistema.GetValueOrDefault(membros.Key);
+            // A diferença negativa já aberta em "A conferir" é do grupo antigo, não da aplicação nova: volta para a conta, e o
+            // rendimento logo depois a mantém aberta (revisão da E6, rodada 3, achado 2).
+            var aberta = await importacao.DiferencaNegativaAbertaAsync(membros.Key, ct);
+            var falta = valorDoGrupo - sistema.GetValueOrDefault(membros.Key) - aberta;
             var entra = Math.Clamp(falta, 0, novas.Sum(m => m.ValorBancoCentavos!.Value));
             var alvo = checked(grupo.SaldoInicialCentavos + entra);
             foreach (var m in novas) m.PedirAjusteDoSaldoInicial(alvo);
@@ -296,18 +314,16 @@ internal sealed partial class Sincronizacao(
             v.RegistrarValorNoBanco(ap?.SaldoCentavos, ap?.Situacao ?? SituacaoDaAplicacao.Desconhecida);
         }
 
-        // Aplicação ou resgate deste item ainda em "A conferir" segura o rendimento dos grupos deste item (decisão 3).
-        var contasDoItem = await db.Vinculos.AsNoTracking()
-            .Where(v => v.ItemId == a.Item.Id && v.Tipo == TipoDeVinculo.Conta && v.ContaId != null).Select(v => v.ContaId!.Value).ToListAsync(ct);
-        var segurado = contasDoItem.Count > 0 && await importacao.TemMovimentoAConferirAsync(contasDoItem, ct);
-
         var grupos = desteItem.Select(v => v.ContaId!.Value).Distinct().ToList();
         var deOutrosItems = await db.Vinculos
             .Where(v => v.ItemId != a.Item.Id && v.Tipo == TipoDeVinculo.Investimento && v.ContaId != null && grupos.Contains(v.ContaId.Value))
             .ToListAsync(ct);
+        // Aplicação ou resgate em "A conferir" de um item com aplicação no grupo segura o rendimento do grupo (decisão 3).
+        var segurados = await GruposSeguradosAsync(desteItem.Concat(deOutrosItems).ToList(), ct);
         foreach (var membros in desteItem.Concat(deOutrosItems).GroupBy(v => v.ContaId!.Value))
         {
             var lista = membros.ToList();
+            var segurado = segurados.Contains(membros.Key);
             var valor = Vinculo.ValorDoGrupo(lista);
             if (!doCasal.TryGetValue(membros.Key, out var grupo) || !grupo.Ligada)
             {
@@ -327,6 +343,9 @@ internal sealed partial class Sincronizacao(
                 {
                     // Grupo com lançamento (rendimento da E6): refazer o saldo inicial contaria o rendimento duas vezes.
                     GrupoNaoRefeito(log, grupo.Id);
+                    // O saldo inicial antigo (de antes da D22) somava todas as aplicações com valor: elas já estão nele, e o
+                    // ajuste da D21 não as soma de novo quando voltarem a ficar ativas (revisão da E6, rodadas 2 e 3, achado 4).
+                    foreach (var m in lista.Where(m => m.ValorBancoCentavos is not null)) m.MarcarNoSaldoInicial(true);
                 }
                 else
                 {
