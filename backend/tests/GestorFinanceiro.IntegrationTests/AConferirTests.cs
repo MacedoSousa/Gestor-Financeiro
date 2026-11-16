@@ -569,14 +569,16 @@ public class AConferirTests(PostgresFixture pg)
         await EscalarAsync<int>(c.Banco, $"INSERT INTO identidade.casais (id, nome_familia) VALUES ('{outro}', 'Outra Família') RETURNING 1");
         await EscalarAsync<int>(c.Banco,
             "INSERT INTO lancamentos.transacoes (id, casal_id, conta_id, data, valor_centavos, natureza, descricao_cifrada, origem, id_externo, revisao, categoria_externa) " +
-            $"VALUES ('{linhaAlheia}', '{outro}', '{contaAlheia}', '2026-11-03', 3000, 'RECEITA', '\\x01', 'OPEN_FINANCE', 'tx-alheia', 'A_REVISAR', '{MesmaPessoa}') RETURNING 1");
+            $"VALUES ('{linhaAlheia}', '{outro}', '{c.Poupanca}', '2026-11-03', 3000, 'RECEITA', '\\x01', 'OPEN_FINANCE', 'tx-alheia', 'A_REVISAR', '{MesmaPessoa}') RETURNING 1");
         await EscalarAsync<int>(c.Banco,
             "INSERT INTO lancamentos.itens_a_conferir (id, casal_id, tipo, chave, conta_id, transacao_id, valor_centavos, data) " +
             $"VALUES ('{itemAlheio}', '{outro}', 'TRANSFERENCIA_SEM_PAR', 'sem-par:{linhaAlheia}', '{contaAlheia}', '{linhaAlheia}', 3000, '2026-11-03') RETURNING 1");
+        // A linha alheia está no mesmo conta_id da poupança deste casal: só o filtro Casal a separa (rodada 2, nota 5).
         await ImportarAsync(c, c.Corrente, Linha("tx-saida", -3_000, codigo: MesmaPessoa));
 
         await ReconhecerAsync(c);
 
+        Assert.Equal("RECEITA", await EscalarAsync<string>(c.Banco, $"SELECT natureza FROM lancamentos.transacoes WHERE id = '{linhaAlheia}'"));
         Assert.Equal("DESPESA", (await EstadoAsync(c, "tx-saida")).Split('|')[0]);
         var ids = (await JsonAsync(await c.Cliente.GetAsync("/api/v1/a-conferir"))).EnumerateArray().Select(i => i.GetProperty("id").GetGuid()).ToList();
         Assert.DoesNotContain(itemAlheio, ids);
