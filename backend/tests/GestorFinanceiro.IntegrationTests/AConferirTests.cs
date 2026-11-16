@@ -657,9 +657,10 @@ public class AConferirTests(PostgresFixture pg)
             "SELECT tipo || '|' || estado || '|' || valor_centavos || '|' || data || '|' || chave FROM lancamentos.itens_a_conferir"));
         Assert.Equal(0L, await EscalarAsync<long>(c.Banco, $"SELECT count(*) FROM lancamentos.transacoes WHERE conta_id = '{c.Grupo}'"));
 
-        // A diferença fecha no banco: o item continua aberto (nunca some sozinho).
+        // D24, Q2: a diferença volta a 0 no banco e o item fecha sozinho, sem lançamento (antes, ficava aberto com o valor velho).
         await SaldoDoBancoAsync(c, 1_000_000);
-        Assert.Contains("DIFERENCA_NEGATIVA|ABERTO", await ItensAsync(c));
+        Assert.Equal("DIFERENCA_NEGATIVA|RESOLVIDO|RESOLVIDO_PELO_BANCO", await ItensAsync(c));
+        Assert.Equal(0L, await EscalarAsync<long>(c.Banco, $"SELECT count(*) FROM lancamentos.transacoes WHERE conta_id = '{c.Grupo}'"));
     }
 
     [Fact]
@@ -741,7 +742,8 @@ public class AConferirTests(PostgresFixture pg)
         var r = await ResolverAsync(c, await ItemAsync(c), new { opcao = "IR_IOF_TAXA", categoriaId = await CategoriaAsync(c.Cliente, "Mercado") });
 
         Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
-        Assert.Equal("O ajuste deste dia já está em outra categoria. Escolha a mesma.", (await JsonAsync(r)).GetProperty("title").GetString());
+        Assert.Equal("O ajuste deste dia já está em “Casa e contas”. Escolha a mesma, ou mude a categoria do ajuste em Lançamentos.",
+            (await JsonAsync(r)).GetProperty("title").GetString());
         Assert.Equal(-10_000, await EscalarAsync<long>(c.Banco, $"SELECT sum(valor_centavos)::bigint FROM lancamentos.transacoes WHERE conta_id = '{c.Grupo}'"));
     }
 
@@ -759,5 +761,21 @@ public class AConferirTests(PostgresFixture pg)
         Assert.Equal("ABERTO|-2000", await EscalarAsync<string>(c.Banco,
             "SELECT estado || '|' || valor_centavos FROM lancamentos.itens_a_conferir WHERE estado = 'ABERTO'"));
         Assert.Equal(2L, await EscalarAsync<long>(c.Banco, "SELECT count(DISTINCT chave) FROM lancamentos.itens_a_conferir"));
+    }
+
+    // ------------------------------------------------------------------ D24 (CEO): regras da 6.3
+
+    /// <summary>D24, Q2: diferença que vira positiva fecha a negativa sozinha e o que passou de 0 é rendimento.</summary>
+    [Fact]
+    public async Task Diferenca_negativa_que_vira_positiva_fecha_e_o_resto_e_rendimento()
+    {
+        await using var c = await IniciarAsync();
+        await SaldoDoBancoAsync(c, 990_000);
+
+        await SaldoDoBancoAsync(c, 1_004_000);
+
+        Assert.Equal("DIFERENCA_NEGATIVA|RESOLVIDO|RESOLVIDO_PELO_BANCO", await ItensAsync(c));
+        Assert.Equal("RECEITA|4000", await EscalarAsync<string>(c.Banco,
+            $"SELECT natureza || '|' || valor_centavos FROM lancamentos.transacoes WHERE conta_id = '{c.Grupo}'"));
     }
 }

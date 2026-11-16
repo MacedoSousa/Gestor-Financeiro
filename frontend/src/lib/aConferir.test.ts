@@ -84,4 +84,30 @@ describe("A conferir (Tarefas 6.1 e 6.2)", () => {
     expect(textoDaResolucao("CIENTE")).toBe("Resolvido.");
     expect(textoDaResolucao("DEIXAR_PARA_DEPOIS")).toBe("Fica em “A conferir” para depois.");
   });
+
+  it("6.3 e D24: diferença negativa, diferença acumulada e aplicação nova", () => {
+    expect(tituloDoItem({ tipo: "DIFERENCA_NEGATIVA", valorCentavos: -100 })).toBe("O banco mostra menos que o sistema no investimento");
+    expect(tituloDoItem({ tipo: "DIFERENCA_ACUMULADA", valorCentavos: 100, data: "2026-11-16" })).toBe("Diferença até 16/11");
+    expect(tituloDoItem({ tipo: "APLICACAO_NOVA", valorCentavos: 100 })).toBe("Aplicação nova no grupo");
+    expect(rotuloDaOpcao("IR_IOF_TAXA")).toBe("É IR, IOF ou taxa");
+    expect(rotuloDaOpcao("RENDIMENTO")).toBe("É rendimento");
+    expect(rotuloDaOpcao("AJUSTAR_SALDO_INICIAL")).toBe("Ajustar o saldo inicial");
+    expect(oQuePede("IR_IOF_TAXA")).toBe("categoria");
+    expect(oQuePede("RENDIMENTO")).toBe("nada");
+    expect(oQuePede("AJUSTAR_SALDO_INICIAL")).toBe("nada");
+    expect(categoriasDaOpcao("IR_IOF_TAXA", categorias).map((c) => c.id)).toEqual(["mercado"]);
+    expect(textoDaResolucao("IR_IOF_TAXA")).toBe("Resolvido: a despesa foi lançada no investimento.");
+    expect(textoDaResolucao("RENDIMENTO")).toBe("Resolvido: a diferença entrou como rendimento.");
+    expect(textoDaResolucao("AJUSTAR_SALDO_INICIAL")).toBe("Resolvido: o saldo inicial do grupo foi ajustado.");
+  });
+
+  it("D24, Q1: o aporte da aplicação nova vem de uma conta que não é investimento", () => {
+    expect(contasDaOpcao("APORTE", "cdb", contas, "APLICACAO_NOVA").map((c) => c.id)).toEqual(["corrente", "cartao", "dinheiro", "poupanca"]);
+    const ligada = (id: string, tipo: string) => ({ id, tipo, arquivada: false, ligada: true });
+    expect(avisoDaConta("APORTE", "corrente", [ligada("corrente", "CORRENTE")], "APLICACAO_NOVA")).toBe(
+      "Essa conta vem do banco: o débito do aporte precisa já ter chegado.",
+    );
+    expect(avisoDaConta("APORTE", "dinheiro", [{ ...conta("dinheiro", "DINHEIRO"), ligada: false }], "APLICACAO_NOVA")).toBeUndefined();
+    expect(contaSugerida("APORTE", "cdb", [conta("cdb", "INVESTIMENTO"), conta("corrente", "CORRENTE")], "APLICACAO_NOVA")).toBe("corrente");
+  });
 });

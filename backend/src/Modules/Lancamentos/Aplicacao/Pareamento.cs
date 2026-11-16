@@ -43,6 +43,19 @@ internal sealed class Pareamento(LancamentosDbContext db, IConsultaDeContas cont
         db.Transacoes.Add(lado);
         return lado;
     }
+
+    /// <summary>
+    /// D24, Q1: aporte de uma conta manual numa aplicação nova: o sistema cria as duas pernas (aporte:&lt;item&gt;:origem e
+    /// :grupo), origem SISTEMA. Repetir não cria outras (o item só se resolve uma vez; a chave é única por item).
+    /// </summary>
+    public void CriarAporteManual(Guid casalId, ContaResumo origem, ContaResumo grupo, long valor, DateOnly data, Guid itemId)
+    {
+        var par = Guid.CreateVersion7();
+        db.Transacoes.Add(Transacao.CriarDoSistema(casalId, origem.Id, null, data, -valor, NaturezaDaTransacao.Transferencia,
+            "Aporte no investimento", $"aporte:{itemId:D}:origem", par, contas.VencimentoDaFatura(origem, data), cofre));
+        db.Transacoes.Add(Transacao.CriarDoSistema(casalId, grupo.Id, null, data, valor, NaturezaDaTransacao.Transferencia,
+            "Aporte no investimento", $"aporte:{itemId:D}:grupo", par, null, cofre));
+    }
 }
 
 /// <summary>Dias úteis (segunda a sexta; feriado fica para depois) entre duas datas.</summary>

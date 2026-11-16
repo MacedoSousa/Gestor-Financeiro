@@ -35,6 +35,12 @@ internal sealed class RendimentoAutomatico(LancamentosDbContext db, IUsuarioAtua
 
             var sistema = (await saldos.SaldosAsync([conta], dia, ct))[conta.Id];
             var diferenca = saldoDoBanco - sistema;
+            // D24, Q2: a diferença negativa aberta é recalculada a cada leitura; voltou a >= 0, fecha sozinha, sem lançamento
+            // (a auditoria do banco grava), e nunca fica com o valor velho.
+            if (diferenca >= 0)
+                foreach (var aberta in await db.ItensAConferir.Where(i => i.ContaId == conta.Id && i.Tipo == TipoDeItemAConferir.DiferencaNegativa
+                                                                       && i.Estado == "ABERTO").ToListAsync(ct))
+                    aberta.Resolver(ResolucaoDoItem.ResolvidoPeloBanco);
             if (diferenca > 0) await LancarRendimentoAsync(casalId, conta.Id, dia, diferenca, ct);
             else if (diferenca < 0) await AbrirDiferencaAsync(casalId, conta.Id, dia, diferenca, ct);
 
@@ -80,10 +86,32 @@ internal sealed class RendimentoAutomatico(LancamentosDbContext db, IUsuarioAtua
             contaId, null, diferenca, dia));
     }
 
-    public async Task<long> DiferencaNegativaAbertaAsync(Guid contaId, CancellationToken ct) =>
-        await db.ItensAConferir.AsNoTracking()
-            .Where(i => i.ContaId == contaId && i.Tipo == TipoDeItemAConferir.DiferencaNegativa && i.Estado == "ABERTO")
-            .Select(i => (long?)i.ValorCentavos).FirstOrDefaultAsync(ct) ?? 0;
+    /// <summary>D24, Q3/Q4: a diferença acumulada do grupo na primeira leitura da E6, uma vez só (pela chave).</summary>
+    public async Task AbrirDiferencaAcumuladaAsync(Guid contaId, DateOnly dia, long diferenca, long saldoInicialAlvo, CancellationToken ct)
+    {
+        var casalId = atual.CasalId ?? throw new InvalidOperationException("Diferença sem casal.");
+        var chave = ItemAConferir.ChaveAcumulada(contaId);
+        if (await db.ItensAConferir.AnyAsync(i => i.Chave == chave, ct)) return;
+        db.ItensAConferir.Add(ItemAConferir.CriarDiferencaAcumulada(casalId, contaId, dia, diferenca, saldoInicialAlvo));
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+    }
+
+    /// <summary>D24, Q1: aplicação que entrou no grupo depois do nascimento, com o primeiro valor: é aporte, vai para "A conferir".</summary>
+    public async Task AbrirAplicacaoNovaAsync(Guid contaId, Guid aplicacao, DateOnly dia, long valor, CancellationToken ct)
+    {
+        var casalId = atual.CasalId ?? throw new InvalidOperationException("Aplicação sem casal.");
+        var chave = ItemAConferir.ChaveAplicacaoNova(aplicacao);
+        if (await db.ItensAConferir.AnyAsync(i => i.Chave == chave, ct)) return;
+        db.ItensAConferir.Add(ItemAConferir.Criar(casalId, TipoDeItemAConferir.AplicacaoNova, chave, contaId, null, valor, dia));
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+    }
+
+    /// <summary>O grupo espera (nem ajuste nem rendimento) com a diferença acumulada ou uma aplicação nova em aberto.</summary>
+    public Task<bool> GrupoEsperaAsync(Guid contaId, CancellationToken ct) =>
+        db.ItensAConferir.AnyAsync(i => i.ContaId == contaId && i.Estado == "ABERTO"
+                                        && (i.Tipo == TipoDeItemAConferir.DiferencaAcumulada || i.Tipo == TipoDeItemAConferir.AplicacaoNova), ct);
 
     public Task<bool> TemMovimentoAConferirAsync(IReadOnlyCollection<Guid> contasIds, CancellationToken ct)
     {

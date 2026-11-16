@@ -31,7 +31,7 @@ function ItemDaCaixa({ item, contas, categorias, aoResolver }: { item: ItemAConf
   const pede = opcao ? oQuePede(opcao) : "nada";
   const escolhas =
     pede === "conta"
-      ? contasDaOpcao(opcao, item.contaId, contas).map((c) => ({ valor: c.id, rotulo: c.apelido }))
+      ? contasDaOpcao(opcao, item.contaId, contas, item.tipo).map((c) => ({ valor: c.id, rotulo: c.apelido }))
       : categoriasDaOpcao(opcao, categorias).map((c) => ({ valor: c.id, rotulo: c.nome }));
 
   async function resolver(e: FormEvent) {
@@ -108,7 +108,7 @@ function ItemDaCaixa({ item, contas, categorias, aoResolver }: { item: ItemAConf
                   checked={opcao === o}
                   onChange={() => {
                     setOpcao(o);
-                    setEscolha(contaSugerida(o, item.contaId, contas));
+                    setEscolha(contaSugerida(o, item.contaId, contas, item.tipo));
                     setFalta(undefined);
                     setAviso(undefined);
                   }}
@@ -137,7 +137,7 @@ function ItemDaCaixa({ item, contas, categorias, aoResolver }: { item: ItemAConf
                 pede === "conta" && escolhas.length === 0
                   ? "Nenhuma conta serve. Crie uma conta de poupança ou investimento em Contas."
                   : pede === "conta"
-                    ? avisoDaConta(opcao, escolha, contas)
+                    ? avisoDaConta(opcao, escolha, contas, item.tipo)
                     : undefined
               }
             />

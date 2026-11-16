@@ -220,10 +220,18 @@ internal sealed class Nascimento(
                 // D21, E6: só a ativa com valor entra no saldo inicial; a outra, quando aparecer ativa com valor, o ajusta. Grupo
                 // que já nasceu não muda de saldo inicial aqui (segunda aba, D18): as marcas e o ajuste pendente ficam como estão
                 // (revisão da E6, rodada 2, achado 2); aplicação nova nele nasce fora e entra pelo ajuste.
+                var hojeEmSaoPaulo = ConversaoPluggy.DiaDeSaoPaulo(relogio.GetUtcNow());
                 if (nascidas.Count == 0)
                 {
                     var doBancoAgora = doBanco[m.IdExterno!];
                     vinculo.MarcarNoSaldoInicial(doBancoAgora.Ativa && doBancoAgora.SaldoCentavos is not null);
+                    vinculo.MarcarPartida(hojeEmSaoPaulo); // nasce agora: o ponto de partida é o nascimento (D24, Q3/Q4)
+                }
+                else if (vinculo.PartidaEm is null && vinculo.SituacaoBanco is null)
+                {
+                    // Aplicação nova num grupo que já nasceu: o valor dela é aporte, vai para "A conferir" (D24, Q1).
+                    vinculo.MarcarForaDoNascimento();
+                    vinculo.MarcarPartida(hojeEmSaoPaulo);
                 }
                 doGrupo.Add(vinculo.Id);
             }

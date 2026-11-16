@@ -59,6 +59,26 @@ internal sealed class Vinculo : Entidade, ICasalScoped
     /// </summary>
     public long? SaldoInicialAlvoCentavos { get; private set; }
 
+    /// <summary>Só aplicação: estava no grupo quando ele nasceu (D24, Q1). Falso: entrou depois; o valor dela é aporte.</summary>
+    public bool NoNascimento { get; private set; } = true;
+
+    /// <summary>Só aplicação: o dia da primeira leitura do grupo na E6, o ponto de partida (D24, Q3/Q4). Nulo: grupo de antes.</summary>
+    public DateOnly? PartidaEm { get; private set; }
+
+    /// <summary>A aplicação entrou num grupo que já tinha nascido (D24, Q1).</summary>
+    public void MarcarForaDoNascimento()
+    {
+        if (Tipo != TipoDeVinculo.Investimento) throw new InvalidOperationException("Só aplicação está num grupo.");
+        NoNascimento = false;
+    }
+
+    /// <summary>O ponto de partida do grupo na E6 (D24, Q3/Q4): o que estava antes já foi decidido.</summary>
+    public void MarcarPartida(DateOnly dia)
+    {
+        if (Tipo != TipoDeVinculo.Investimento) throw new InvalidOperationException("Só aplicação está num grupo.");
+        PartidaEm ??= dia;
+    }
+
     /// <summary>O valor da aplicação entrou (ou não) no saldo inicial do grupo: no nascimento, na correção da D22 ou no ajuste da D21.</summary>
     public void MarcarNoSaldoInicial(bool entrou)
     {

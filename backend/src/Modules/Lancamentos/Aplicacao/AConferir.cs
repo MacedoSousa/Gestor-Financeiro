@@ -13,10 +13,15 @@ namespace GestorFinanceiro.Modules.Lancamentos.Aplicacao;
 /// um item resolvido não faz nada (não duplica). "Deixar para depois" não muda nada. Sob a trava do casal (a mesma do
 /// reconhecimento e da importação) e a das contas envolvidas. Mensagens sem dado do lançamento (regra 5).
 /// </summary>
-internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IConsultaDeContas contas, Pareamento pareamento, ICofre cofre)
+internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IConsultaDeContas contas, Pareamento pareamento, ICofre cofre,
+    IContasLigadas contasLigadas, ServicoDeCategorias categorias)
 {
     internal const string TituloSemOutroLado = "O outro lado ainda não veio do banco nessa conta. Tente depois da próxima sincronização.";
-    internal const string TituloAjusteEmOutraCategoria = "O ajuste deste dia já está em outra categoria. Escolha a mesma.";
+    internal const string TituloSemDebitoDoAporte = "O débito do aporte ainda não veio do banco nessa conta. Tente depois da próxima sincronização.";
+
+    /// <summary>D24: o 409 do IR/IOF diz a categoria do ajuste do dia e como trocá-la (o nome é do próprio casal).</summary>
+    internal static string TituloAjusteEmOutraCategoria(string categoria) =>
+        $"O ajuste deste dia já está em “{categoria}”. Escolha a mesma, ou mude a categoria do ajuste em Lançamentos.";
     internal const string TituloOutroLadoAmbiguo = "Há mais de um lançamento que pode ser o outro lado nessa conta. Resolva pelo extrato.";
     private const int DiasDoOutroLado = 5;
 
@@ -32,6 +37,12 @@ internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IC
             [ResolucaoDoItem.Transferencia, item.ValorCentavos < 0 ? ResolucaoDoItem.Gasto : ResolucaoDoItem.Receita, ResolucaoDoItem.DeixarParaDepois],
         // Decisão 4: só IR/IOF ou taxa e deixar para depois. Não existe "resgate não identificado".
         TipoDeItemAConferir.DiferencaNegativa => [ResolucaoDoItem.IrIofTaxa, ResolucaoDoItem.DeixarParaDepois],
+        // D24, Q3/Q4: a diferença acumulada é rendimento ou ajusta o saldo inicial; negativa, nunca rendimento.
+        TipoDeItemAConferir.DiferencaAcumulada => item.ValorCentavos > 0
+            ? [ResolucaoDoItem.Rendimento, ResolucaoDoItem.AjustarSaldoInicial, ResolucaoDoItem.DeixarParaDepois]
+            : [ResolucaoDoItem.AjustarSaldoInicial, ResolucaoDoItem.IrIofTaxa, ResolucaoDoItem.DeixarParaDepois],
+        // D24, Q1: aplicação nova é aporte, de uma conta do casal.
+        TipoDeItemAConferir.AplicacaoNova => [ResolucaoDoItem.Aporte, ResolucaoDoItem.DeixarParaDepois],
         TipoDeItemAConferir.AporteOuResgate =>
             [item.ValorCentavos < 0 ? ResolucaoDoItem.Aporte : ResolucaoDoItem.Resgate, item.ValorCentavos < 0 ? ResolucaoDoItem.Gasto : ResolucaoDoItem.Receita,
              ResolucaoDoItem.DeixarParaDepois],
@@ -60,6 +71,14 @@ internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IC
     {
         ArgumentNullException.ThrowIfNull(pedido);
         if (atual.CasalId is not { } casalId) return new ResultadoDeLancamento.NaoEncontrado();
+        // Fora da transação: a categoria "Rendimentos" nasce com as padrão, e o Contas grava o saldo inicial na conexão dele
+        // (com a trava da conta). O alvo é absoluto: repetir depois de uma falha dá o mesmo valor (D24, Q3/Q4).
+        if (pedido.Opcao == ResolucaoDoItem.Rendimento) await categorias.GarantirPadraoAsync(casalId, ct);
+        if (pedido.Opcao == ResolucaoDoItem.AjustarSaldoInicial
+            && await db.ItensAConferir.AsNoTracking().FirstOrDefaultAsync(i => i.Id == id, ct) is
+                { Estado: "ABERTO", Tipo: TipoDeItemAConferir.DiferencaAcumulada, SaldoInicialAlvoCentavos: { } alvo } acumulada
+            && await contas.ObterAsync(acumulada.ContaId, ct) is { Ligada: true } grupo)
+            await contasLigadas.DefinirSaldoInicialAsync(grupo.Id, alvo, grupo.SaldoInicialEm, ct);
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         try
@@ -78,6 +97,9 @@ internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IC
                 ResolucaoDoItem.Ciente => null,
                 ResolucaoDoItem.Gasto or ResolucaoDoItem.Receita => await DecidirCategoriaAsync(item, pedido.CategoriaId, ct),
                 ResolucaoDoItem.IrIofTaxa => await LancarAjusteAsync(casalId, item, pedido.CategoriaId, ct),
+                ResolucaoDoItem.Rendimento => await LancarRendimentoAcumuladoAsync(casalId, item, ct),
+                ResolucaoDoItem.AjustarSaldoInicial => null, // feito antes da transação, pelo Contas
+                ResolucaoDoItem.Aporte when item.Tipo == TipoDeItemAConferir.AplicacaoNova => await AportarAplicacaoNovaAsync(item, pedido.ContaId, ct),
                 ResolucaoDoItem.Transferencia or ResolucaoDoItem.Aporte or ResolucaoDoItem.Resgate => await ParearAsync(item, opcao, pedido.ContaId, ct),
                 _ => Invalido("opcao", "Escolha uma das opções deste item."),
             };
@@ -169,6 +191,71 @@ internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IC
         // Nada veio do banco: conta ligada que não é o grupo só recebe o lado quando ele vier do banco (opção B).
         if (destino.Ligada && destino.Tipo != "INVESTIMENTO") return new ResultadoDeLancamento.Recusado(TituloSemOutroLado, 409);
         await pareamento.CriarParManualAsync(linha, destino, ct);
+        // D24, Q1: o aporte no grupo é o dinheiro da aplicação nova de mesmo valor, que fecha junto.
+        if (opcao == ResolucaoDoItem.Aporte)
+            foreach (var nova in await db.ItensAConferir.Where(i => i.ContaId == destino.Id && i.Tipo == TipoDeItemAConferir.AplicacaoNova
+                                                                    && i.Estado == "ABERTO" && i.ValorCentavos == -linha.ValorCentavos).Take(1).ToListAsync(ct))
+                nova.Resolver(ResolucaoDoItem.PareadoAutomaticamente);
+        return null;
+    }
+
+    /// <summary>
+    /// D24, Q1: a aplicação nova veio de um aporte. Da conta escolhida (ligada), o débito do mesmo valor que veio do banco,
+    /// único, até 5 dias, ainda não decidido, vira o par com o lado que o sistema cria no grupo; o item dele fecha junto.
+    /// Sem o débito: 409 (ele vem na próxima sincronização). Conta manual: o sistema cria as duas pernas.
+    /// </summary>
+    private async Task<ResultadoDeLancamento?> AportarAplicacaoNovaAsync(ItemAConferir item, Guid? contaId, CancellationToken ct)
+    {
+        if (contaId is not { } origemId) return Invalido("contaId", "Escolha a conta de onde saiu o aporte.");
+        var origem = await contas.ObterAsync(origemId, ct);
+        if (origem is null || origem.Arquivada) return Invalido("contaId", "Conta não encontrada.");
+        if (origem.Id == item.ContaId) return Invalido("contaId", "Escolha outra conta.");
+        var grupo = await contas.ObterAsync(item.ContaId, ct);
+        if (grupo is null) return new ResultadoDeLancamento.Recusado("Este lançamento já não está disponível. Atualize a página.", 409);
+
+        await TravaDeConta.TomarAsync(db, [item.ContaId, origem.Id], ct);
+        if (!origem.Ligada)
+        {
+            pareamento.CriarAporteManual(item.CasalId, origem, grupo, item.ValorCentavos, item.Data, item.Id);
+            return null;
+        }
+        var debitos = await db.Transacoes
+            .Where(t => t.ContaId == origem.Id && t.Origem == OrigemDaTransacao.OpenFinance && t.Natureza != NaturezaDaTransacao.Transferencia
+                        && t.Parcela == null && t.Confirmacao == ConfirmacaoDaTransacao.Confirmada && t.ValorCentavos == -item.ValorCentavos
+                        && t.Data >= item.Data.AddDays(-DiasDoOutroLado) && t.Data <= item.Data.AddDays(DiasDoOutroLado))
+            .ToListAsync(ct);
+        var ids = debitos.Select(t => t.Id).ToList();
+        var decididas = await db.ItensAConferir.AsNoTracking()
+            .Where(i => i.TransacaoId != null && ids.Contains(i.TransacaoId.Value) && i.Estado == "RESOLVIDO"
+                        && (i.Resolucao == ResolucaoDoItem.Gasto || i.Resolucao == ResolucaoDoItem.Receita))
+            .Select(i => i.TransacaoId!.Value).ToListAsync(ct);
+        debitos = debitos.Where(t => (t.Revisao == RevisaoDaTransacao.ARevisar || CategoriasDoBanco.ReconhecidoNaProximaEtapa(t.CategoriaExterna))
+                                     && !decididas.Contains(t.Id)).ToList();
+        switch (debitos)
+        {
+            case [var debito]:
+                await pareamento.CriarParManualAsync(debito, grupo, ct);
+                foreach (var doDebito in await db.ItensAConferir.Where(i => i.TransacaoId == debito.Id && i.Estado == "ABERTO").ToListAsync(ct))
+                    doDebito.Resolver(ResolucaoDoItem.PareadoAutomaticamente);
+                return null;
+            case [_, _, ..]:
+                return new ResultadoDeLancamento.Recusado(TituloOutroLadoAmbiguo, 409);
+            default:
+                return new ResultadoDeLancamento.Recusado(TituloSemDebitoDoAporte, 409);
+        }
+    }
+
+    /// <summary>D24, Q3/Q4: "é rendimento": a diferença acumulada vira receita "Rendimentos" do sistema (rendimento-acumulado:conta).</summary>
+    private async Task<ResultadoDeLancamento?> LancarRendimentoAcumuladoAsync(Guid casalId, ItemAConferir item, CancellationToken ct)
+    {
+        if (item.ValorCentavos <= 0) return Invalido("opcao", "Escolha uma das opções deste item.");
+        await TravaDeConta.TomarAsync(db, [item.ContaId], ct);
+        var chave = $"rendimento-acumulado:{item.ContaId:D}";
+        if (await db.Transacoes.AnyAsync(t => t.Origem == OrigemDaTransacao.Sistema && t.IdExterno == chave, ct)) return null;
+        var rendimentos = await db.Categorias.AsNoTracking().Where(c => c.Papel == PapelDeCategoria.Rendimentos).Select(c => (Guid?)c.Id)
+            .FirstOrDefaultAsync(ct) ?? throw new InvalidOperationException("O casal não tem a categoria de rendimentos.");
+        db.Transacoes.Add(Transacao.CriarDoSistema(casalId, item.ContaId, rendimentos, item.Data, item.ValorCentavos, NaturezaDaTransacao.Receita,
+            "Rendimento até a primeira leitura", chave, null, null, cofre));
         return null;
     }
 
@@ -190,7 +277,11 @@ internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IC
         if (existente is not null)
         {
             // Revisão da E6, achado 2: outro item do mesmo dia soma, nunca substitui. Uma categoria só por ajuste do dia.
-            if (existente.CategoriaId != id) return new ResultadoDeLancamento.Recusado(TituloAjusteEmOutraCategoria, 409);
+            if (existente.CategoriaId != id)
+            {
+                var nome = await db.Categorias.AsNoTracking().Where(c => c.Id == existente.CategoriaId).Select(c => c.Nome).FirstOrDefaultAsync(ct);
+                return new ResultadoDeLancamento.Recusado(TituloAjusteEmOutraCategoria(nome ?? "outra categoria"), 409);
+            }
             existente.SomarAoAjuste(item.ValorCentavos);
         }
         else db.Transacoes.Add(Transacao.CriarDoSistema(casalId, item.ContaId, id, item.Data, item.ValorCentavos, NaturezaDaTransacao.Despesa,

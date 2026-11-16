@@ -267,16 +267,15 @@ internal sealed partial class Sincronizacao(
         {
             var lista = membros.ToList();
             if (segurados.Contains(membros.Key) || lista.Any(m => m.RefazerSaldoInicial || m.SaldoInicialAlvoCentavos is not null)) continue;
-            var novas = lista.Where(m => m.SituacaoBanco == SituacaoDaAplicacao.Ativa && m.ValorBancoCentavos is not null && !m.NoSaldoInicial).ToList();
-            if (novas.Count == 0 || Vinculo.ValorDoGrupo(lista) is not { } valorDoGrupo) continue;
+            // D24: grupo sem ponto de partida (de antes da E6) ou com a diferença acumulada ou uma aplicação nova em aberto espera.
+            if (!lista.Any(m => m.PartidaEm is not null) || await importacao.GrupoEsperaAsync(membros.Key, ct)) continue;
+            // D24, Q1: só a aplicação que estava no nascimento (pendente ou sem valor) ajusta o saldo inicial, pelo valor dela.
+            var novas = lista.Where(m => m.NoNascimento && m.SituacaoBanco == SituacaoDaAplicacao.Ativa && m.ValorBancoCentavos is not null
+                                         && !m.NoSaldoInicial).ToList();
+            if (novas.Count == 0) continue;
             // Relido sob a trava do casal: outro item do mesmo grupo que ajustou antes já está somado (achado 5).
             if (await contas.ObterAsync(membros.Key, ct) is not { Ligada: true, Arquivada: false } grupo) continue;
-            // A diferença negativa já aberta em "A conferir" é do grupo antigo, não da aplicação nova: volta para a conta, e o
-            // rendimento logo depois a mantém aberta (revisão da E6, rodada 3, achado 2).
-            var aberta = await importacao.DiferencaNegativaAbertaAsync(membros.Key, ct);
-            var falta = valorDoGrupo - sistema.GetValueOrDefault(membros.Key) - aberta;
-            var entra = Math.Clamp(falta, 0, novas.Sum(m => m.ValorBancoCentavos!.Value));
-            var alvo = checked(grupo.SaldoInicialCentavos + entra);
+            var alvo = checked(grupo.SaldoInicialCentavos + novas.Sum(m => m.ValorBancoCentavos!.Value));
             foreach (var m in novas) m.PedirAjusteDoSaldoInicial(alvo);
         }
         await db.SaveChangesAsync(ct);
@@ -363,11 +362,45 @@ internal sealed partial class Sincronizacao(
             }
 
             var refazendo = lista.Any(m => m.RefazerSaldoInicial);
+
+            // D24, Q3/Q4: grupo de antes da E6 (sem ponto de partida). A primeira leitura com o valor do grupo é o ponto de
+            // partida: o que está no banco agora conta como decidido, e a diferença acumulada vai uma vez para "A conferir"
+            // ("Diferença até DD/MM"), nunca como rendimento automático.
+            if (!refazendo && !arquivado && !lista.Any(m => m.PartidaEm is not null))
+            {
+                if (valor is { } doBancoNaPartida)
+                {
+                    foreach (var m in lista)
+                    {
+                        m.MarcarPartida(hoje);
+                        if (m.SituacaoBanco == SituacaoDaAplicacao.Ativa && m.ValorBancoCentavos is not null) m.MarcarNoSaldoInicial(true);
+                    }
+                    var acumulada = doBancoNaPartida - saldoDoSistema;
+                    if (acumulada != 0 && await contas.ObterAsync(grupo.Id, ct) is { } naPartida)
+                        await importacao.AbrirDiferencaAcumuladaAsync(grupo.Id, hoje, acumulada, checked(naPartida.SaldoInicialCentavos + acumulada), ct);
+                    PontoDePartida(log, grupo.Id);
+                }
+                foreach (var m in lista) m.ConferirGrupo(!arquivado && valor is { } vp ? vp - saldoDoSistema : null);
+                continue;
+            }
+
+            // D24, Q1: aplicação que entrou depois do nascimento, com o primeiro valor: é aporte, vai para "A conferir" (o grupo
+            // espera até o casal resolver; o aporte resolvido põe o dinheiro no grupo).
+            var aplicacaoNova = false;
+            foreach (var m in lista.Where(m => !m.NoNascimento && m.SituacaoBanco == SituacaoDaAplicacao.Ativa && m.ValorBancoCentavos is not null
+                                               && !m.NoSaldoInicial))
+            {
+                await importacao.AbrirAplicacaoNovaAsync(grupo.Id, m.Id, hoje, m.ValorBancoCentavos!.Value, ct);
+                m.MarcarNoSaldoInicial(true);
+                aplicacaoNova = true;
+            }
+            var espera = aplicacaoNova || await importacao.GrupoEsperaAsync(grupo.Id, ct);
+
             // D21, E6: aplicação ativa com valor que ficou fora do saldo inicial (nasceu sem valor, pendente ou desconhecida)
             // ajusta o saldo inicial (pelo Contas, auditado, na trava da conta) e nunca vira rendimento. O alvo é absoluto e já
             // foi gravado (PedirAjustesDoSaldoInicialAsync): se esta transação cair, a próxima pede o mesmo valor, sem somar.
             var pedidas = lista.Where(m => m.SaldoInicialAlvoCentavos is not null).ToList();
-            if (!refazendo && !arquivado && pedidas.Count > 0)
+            if (!refazendo && !arquivado && !espera && pedidas.Count > 0)
             {
                 var alvo = pedidas[0].SaldoInicialAlvoCentavos!.Value;
                 var antes = (await contas.ObterAsync(grupo.Id, ct))?.SaldoInicialCentavos ?? grupo.SaldoInicialCentavos;
@@ -382,7 +415,7 @@ internal sealed partial class Sincronizacao(
             // Aplicação ativa com valor ainda fora do saldo inicial (o ajuste dela vem na próxima sincronização): o valor dela não
             // é rendimento, então o grupo espera (revisão da E6, rodada 2, achado 1).
             var foraDoSaldo = lista.Any(m => m.SituacaoBanco == SituacaoDaAplicacao.Ativa && m.ValorBancoCentavos is not null && !m.NoSaldoInicial);
-            if (!refazendo && !arquivado && !segurado && !foraDoSaldo && valor is { } doBancoHoje)
+            if (!refazendo && !arquivado && !segurado && !espera && !foraDoSaldo && valor is { } doBancoHoje)
             {
                 await importacao.RegistrarSaldoDoBancoAsync(grupo.Id, hoje, doBancoHoje, ct);
                 saldoDoSistema = (await saldos.SaldosAsync(hoje, ct)).FirstOrDefault(x => x.ContaId == grupo.Id)?.SaldoCentavos ?? saldoDoSistema;
@@ -475,6 +508,9 @@ internal sealed partial class Sincronizacao(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Sincronização: o reconhecimento de transferências do item {Item} falhou (slot {Slot}, {Tipo}).")]
     private static partial void ReconhecimentoFalhou(ILogger logger, int slot, Guid item, string tipo);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Sincronização: o grupo {Conta} ganhou o ponto de partida da E6 (D24).")]
+    private static partial void PontoDePartida(ILogger logger, Guid conta);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Sincronização: o saldo inicial do grupo {Conta} recebeu o primeiro valor de aplicação (D21).")]
     private static partial void SaldoInicialAjustado(ILogger logger, Guid conta);

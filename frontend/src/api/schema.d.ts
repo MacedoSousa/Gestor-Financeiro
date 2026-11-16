@@ -79,7 +79,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Grupos de investimento do casal com o valor no banco e a diferença para o sistema na última sincronização (D21). Nada é lançado: o rendimento entra no sistema na próxima etapa. */
+        /** Grupos de investimento do casal com o valor no banco e a diferença para o sistema na última sincronização (D21). A sincronização lança a diferença positiva como rendimento e manda a negativa para "A conferir" (E6). */
         get: operations["ListarGruposDeInvestimento"];
         put?: never;
         post?: never;
@@ -719,7 +719,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resolve um item: TRANSFERENCIA, APORTE ou RESGATE (com contaId), GASTO ou RECEITA (com categoriaId), CIENTE. DEIXAR_PARA_DEPOIS mantém aberto. Repetir num item resolvido não faz nada. Opção que não é do item dá 400. */
+        /** Resolve um item: TRANSFERENCIA, APORTE ou RESGATE (com contaId), GASTO, RECEITA ou IR_IOF_TAXA (com categoriaId), RENDIMENTO, AJUSTAR_SALDO_INICIAL, CIENTE. DEIXAR_PARA_DEPOIS mantém aberto. Repetir num item resolvido não faz nada. Opção que não é do item dá 400. */
         post: operations["ResolverAConferir"];
         delete?: never;
         options?: never;

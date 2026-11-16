@@ -69,6 +69,15 @@ public interface IImportacaoDeLancamentos
     /// <summary>Há aplicação ou resgate aberto em "A conferir" numa dessas contas (segura o rendimento, decisão 3).</summary>
     Task<bool> TemMovimentoAConferirAsync(IReadOnlyCollection<Guid> contasIds, CancellationToken ct);
 
-    /// <summary>O valor (negativo) da diferença negativa aberta em "A conferir" nessa conta, ou 0 sem nenhuma (ajuste da D21).</summary>
-    Task<long> DiferencaNegativaAbertaAsync(Guid contaId, CancellationToken ct);
+    /// <summary>
+    /// D24, Q3/Q4: a diferença acumulada do grupo na primeira leitura da E6 vai uma vez para "A conferir" ("Diferença até
+    /// DD/MM"), com o saldo inicial absoluto que "ajustar o saldo inicial" daria. Repetir não abre outro.
+    /// </summary>
+    Task AbrirDiferencaAcumuladaAsync(Guid contaId, DateOnly dia, long diferencaCentavos, long saldoInicialAlvoCentavos, CancellationToken ct);
+
+    /// <summary>D24, Q1: aplicação que entrou no grupo depois do nascimento, com o primeiro valor: vai para "A conferir" como aporte.</summary>
+    Task AbrirAplicacaoNovaAsync(Guid contaId, Guid aplicacaoId, DateOnly dia, long valorCentavos, CancellationToken ct);
+
+    /// <summary>O grupo espera (nem ajuste da D21 nem rendimento) com a diferença acumulada ou uma aplicação nova em aberto.</summary>
+    Task<bool> GrupoEsperaAsync(Guid contaId, CancellationToken ct);
 }

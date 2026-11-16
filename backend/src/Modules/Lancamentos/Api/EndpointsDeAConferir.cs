@@ -31,7 +31,8 @@ internal static class EndpointsDeAConferir
                 var outro => throw new UnreachableException(outro.GetType().Name),
             })
         .WithName("ResolverAConferir")
-        .WithSummary("Resolve um item: TRANSFERENCIA, APORTE ou RESGATE (com contaId), GASTO ou RECEITA (com categoriaId), CIENTE. " +
+        .WithSummary("Resolve um item: TRANSFERENCIA, APORTE ou RESGATE (com contaId), GASTO, RECEITA ou IR_IOF_TAXA (com categoriaId), " +
+                     "RENDIMENTO, AJUSTAR_SALDO_INICIAL, CIENTE. " +
                      "DEIXAR_PARA_DEPOIS mantém aberto. Repetir num item resolvido não faz nada. Opção que não é do item dá 400.")
         .ProducesProblem(StatusCodes.Status400BadRequest)
         .ProducesProblem(StatusCodes.Status409Conflict);
