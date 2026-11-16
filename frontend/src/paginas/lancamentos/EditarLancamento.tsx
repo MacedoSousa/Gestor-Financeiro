@@ -19,6 +19,7 @@ import {
   ehEstorno,
   exigeEscolhaDeCategoria,
   type TipoDeEntrada,
+  deOndeVeio,
   fimDaNotaDoImportado,
   oQueSeMudaNoImportado,
 } from "../../lib/lancamentos";
@@ -169,9 +170,7 @@ export function EditarLancamento({
       )}
       {doBanco && (
         <p className="cartao-nota">
-          {l.origem === "MANUAL"
-            ? "Esta conta agora vem do banco. Lançado à mão antes de ligar"
-            : "Veio do banco"}
+          {deOndeVeio(l)}
           :{" "}
           <span className="num">
             {formatarReais(Math.abs(n(l.valorCentavos)))}

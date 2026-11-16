@@ -129,6 +129,7 @@ function ItemDaCaixa({ item, contas, categorias, aoResolver }: { item: ItemAConf
               aoMudar={(v) => {
                 setEscolha(v);
                 setFalta(undefined);
+                setErro(undefined);
               }}
               erro={falta && opcao ? falta : undefined}
               opcoes={[{ valor: "", rotulo: pede === "conta" ? "Escolha a conta" : "Escolha a categoria" }, ...escolhas]}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Conta } from "../api/contas";
 import type { Categoria, Lancamento } from "../api/lancamentos";
-import { avisaAporteEmDobro, categoriasDoTipo, contasParaLancar, edicaoEmContaLigada, ehEstorno, exigeEscolhaDeCategoria, fimDaNotaDoImportado, oQueSeMudaNoImportado } from "./lancamentos";
+import { avisaAporteEmDobro, categoriasDoTipo, contasParaLancar, edicaoEmContaLigada, ehEstorno, exigeEscolhaDeCategoria, fimDaNotaDoImportado, deOndeVeio, oQueSeMudaNoImportado } from "./lancamentos";
 
 const cat = (id: string, tipo: string, papel: string | null = null, arquivada = false): Categoria => ({ id, nome: id, tipo, arquivada, papel });
 const conta = (tipo: string) => ({ id: "c", apelido: "c", tipo }) as Conta;
@@ -86,6 +86,16 @@ describe("exigeEscolhaDeCategoria (testador da E4, achado 2)", () => {
   it("com sugestão ou já revisado, a categoria atual vale", () => {
     expect(exigeEscolhaDeCategoria({ ...base, categoria: { id: "m", nome: "Mercado", arquivada: false } })).toBe(false);
     expect(exigeEscolhaDeCategoria({ ...base, revisao: "REVISADA" })).toBe(false);
+  });
+});
+
+describe("de onde veio o lançamento de conta ligada (testador da E6, rodada 2)", () => {
+  it("o que o sistema lançou não diz que veio do banco", () => {
+    expect(deOndeVeio({ origem: "OPEN_FINANCE", natureza: "DESPESA" })).toBe("Veio do banco");
+    expect(deOndeVeio({ origem: "MANUAL", natureza: "DESPESA" })).toBe("Esta conta agora vem do banco. Lançado à mão antes de ligar");
+    expect(deOndeVeio({ origem: "SISTEMA", natureza: "TRANSFERENCIA" })).toBe("Criado pelo sistema como o outro lado, ao resolver em “A conferir”");
+    expect(deOndeVeio({ origem: "SISTEMA", natureza: "RECEITA" })).toBe("Lançado pelo sistema a partir do saldo do investimento no banco");
+    expect(deOndeVeio({ origem: "SISTEMA", natureza: "DESPESA" })).toBe("Lançado pelo sistema a partir do saldo do investimento no banco");
   });
 });
 
