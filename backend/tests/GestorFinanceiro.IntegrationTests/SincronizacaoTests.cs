@@ -1720,12 +1720,65 @@ public class SincronizacaoTests(PostgresFixture pg)
         await SincronizarOkAsync(c, item);
         var acumulada = await EscalarAsync<Guid>(c.Banco, "SELECT id FROM lancamentos.itens_a_conferir");
 
-        await Task.WhenAll(
+        var respostas = await Task.WhenAll(
             c.Ana.PostAsJsonAsync($"/api/v1/a-conferir/{acumulada}/resolucao", new { opcao = "AJUSTAR_SALDO_INICIAL" }),
             c.Bruno.PostAsJsonAsync($"/api/v1/a-conferir/{acumulada}/resolucao", new { opcao = "RENDIMENTO" }));
+
+        Assert.Equal([HttpStatusCode.NoContent, HttpStatusCode.Conflict], respostas.Select(x => x.StatusCode).OrderBy(x => x).ToArray());
 
         var ajustou = await EscalarAsync<long>(c.Banco, $"SELECT saldo_inicial_centavos FROM contas.contas WHERE id = '{grupo}'") == 2_510_050;
         var rendeu = await EscalarAsync<long>(c.Banco, $"SELECT count(*) FROM lancamentos.transacoes WHERE conta_id = '{grupo}'") == 1;
         Assert.True(ajustou ^ rendeu, $"ajustou={ajustou}, rendeu={rendeu}");
+    }
+
+    // ------------------------------------------------------------------ Revisão do E6b, rodada 3
+
+    /// <summary>B1: aporte de antes do nascimento resolvido antes de a aplicação nova aparecer: ao vincular, a perna vai para o saldo inicial.</summary>
+    [Fact]
+    public async Task Aporte_anterior_resolvido_antes_da_aplicacao_nova_nao_vira_rendimento()
+    {
+        await using var c = await IniciarAsync();
+        c.Pluggy.CadastrarTransacao(Corrente.Id, Tx("tx-aplicacao", "2026-11-03", -100_000, descricao: "APLICACAO CDB", categoria: "03000000"));
+        var (item, itemPluggy, grupo) = await NascerComGrupoAsync(c);
+        await SincronizarOkAsync(c, item);
+        var aporte = await EscalarAsync<Guid>(c.Banco, "SELECT id FROM lancamentos.itens_a_conferir WHERE tipo = 'APORTE_OU_RESGATE'");
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await c.Ana.PostAsJsonAsync($"/api/v1/a-conferir/{aporte}/resolucao", new { opcao = "APORTE", contaId = grupo })).StatusCode);
+        c.Pluggy.CadastrarInvestimento(itemPluggy, new InvestimentoPluggy("cdb-sintetico-3", "FIXED_INCOME", "CDB", "CDB 130%", 100_000));
+        await ConfirmarGrupoAsync(c, item, terceiro: "cdb-sintetico-3");
+        await SincronizarOkAsync(c, item);
+        var nova = await EscalarAsync<Guid>(c.Banco, "SELECT id FROM lancamentos.itens_a_conferir WHERE tipo = 'APLICACAO_NOVA'");
+
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await c.Ana.PostAsJsonAsync($"/api/v1/a-conferir/{nova}/resolucao", new { opcao = "APORTE", contaId = await ContaAsync(c, Corrente.Id) })).StatusCode);
+        await SincronizarOkAsync(c, item);
+
+        Assert.Equal(0L, await EscalarAsync<long>(c.Banco, $"SELECT count(*) FROM lancamentos.transacoes WHERE conta_id = '{grupo}' AND natureza = 'RECEITA'"));
+        Assert.Equal("2026-11-05", await EscalarAsync<string>(c.Banco,
+            $"SELECT data::text FROM lancamentos.transacoes WHERE conta_id = '{grupo}' AND natureza = 'TRANSFERENCIA'"));
+    }
+
+    /// <summary>B2: o aporte de antes do nascimento (já no saldo inicial) não fecha uma aplicação nova de mesmo valor semanas depois.</summary>
+    [Fact]
+    public async Task Aporte_anterior_nao_fecha_aplicacao_nova_distante()
+    {
+        await using var c = await IniciarAsync();
+        c.Pluggy.CadastrarTransacao(Corrente.Id, Tx("tx-aporte-a", "2026-11-03", -100_000, descricao: "APLICACAO CDB", categoria: "03000000"));
+        var (item, itemPluggy, grupo) = await NascerComGrupoAsync(c);
+        await SincronizarOkAsync(c, item);
+        c.Relogio.Agora = c.Relogio.Agora.AddDays(6);
+        c.Pluggy.CadastrarTransacao(Corrente.Id, Tx("tx-aporte-b", "2026-11-10", -100_000, descricao: "APLICACAO CDB", categoria: "03000000"));
+        c.Pluggy.CadastrarInvestimento(itemPluggy, new InvestimentoPluggy("cdb-sintetico-3", "FIXED_INCOME", "CDB", "CDB 130%", 100_000));
+        await ConfirmarGrupoAsync(c, item, terceiro: "cdb-sintetico-3");
+        await SincronizarOkAsync(c, item);
+        var a = await EscalarAsync<Guid>(c.Banco,
+            "SELECT i.id FROM lancamentos.itens_a_conferir i JOIN lancamentos.transacoes t ON t.id = i.transacao_id WHERE t.id_externo = 'tx-aporte-a'");
+
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await c.Ana.PostAsJsonAsync($"/api/v1/a-conferir/{a}/resolucao", new { opcao = "APORTE", contaId = grupo })).StatusCode);
+
+        Assert.Equal("ABERTO", await EscalarAsync<string>(c.Banco, "SELECT estado FROM lancamentos.itens_a_conferir WHERE tipo = 'APLICACAO_NOVA'"));
+        Assert.Equal("2026-11-03", await EscalarAsync<string>(c.Banco,
+            $"SELECT data::text FROM lancamentos.transacoes WHERE conta_id = '{grupo}' AND natureza = 'TRANSFERENCIA'"));
     }
 }

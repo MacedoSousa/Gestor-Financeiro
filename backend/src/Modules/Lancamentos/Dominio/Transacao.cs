@@ -244,6 +244,16 @@ internal sealed class Transacao : Entidade, ICasalScoped
         ValorCentavos = checked(ValorCentavos + valorComSinal);
     }
 
+    /// <summary>
+    /// A perna que o sistema criou no grupo de investimento passa a ser o dinheiro de uma aplicação nova: ela não pode ficar
+    /// antes do saldo inicial do grupo, que não a contém (revisão do E6b, rodada 3).
+    /// </summary>
+    public void LevarAoSaldoInicial(DateOnly saldoInicialEm)
+    {
+        if (Origem != OrigemDaTransacao.Sistema || Natureza != NaturezaDaTransacao.Transferencia) throw new InvalidOperationException("Só perna do sistema.");
+        if (Data < saldoInicialEm) Data = saldoInicialEm;
+    }
+
     /// <summary>Lançamento criado pelo sistema em conta ligada (D12): rendimento, ajuste de investimento ou o lado de um par.</summary>
     public static Transacao CriarDoSistema(Guid casalId, Guid contaId, Guid? categoriaId, DateOnly data, long valorComSinal,
         NaturezaDaTransacao natureza, string descricao, string chave, Guid? grupoId, DateOnly? faturaVencimento, ICofre cofre)

@@ -244,7 +244,10 @@ internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IC
         var nova = opcao != ResolucaoDoItem.Aporte ? null
             : (await db.ItensAConferir.Where(i => i.ContaId == destino.Id && i.Tipo == TipoDeItemAConferir.AplicacaoNova && i.Estado == "ABERTO"
                                                   && i.ValorCentavos == -linha.ValorCentavos).ToListAsync(ct))
-              .Where(i => linha.Data >= i.Data.AddDays(-DiasDoAporteAnterior) && linha.Data <= i.Data.AddDays(DiasDoOutroLado))
+              // Débito de antes do nascimento do grupo pode ser de uma aplicação que já está no saldo inicial: só fecha a
+              // aplicação nova que aparece logo depois dele (o atraso do banco), não uma de semanas depois (rodada 3, B2).
+              .Where(i => linha.Data >= i.Data.AddDays(linha.Data < destino.SaldoInicialEm ? -DiasDoOutroLado : -DiasDoAporteAnterior)
+                          && linha.Data <= i.Data.AddDays(DiasDoOutroLado))
               .OrderBy(i => Math.Abs(i.Data.DayNumber - linha.Data.DayNumber)).FirstOrDefault();
         var ladoNoGrupo = await pareamento.CriarParManualAsync(linha, destino, ct, nova is null ? null : destino.SaldoInicialEm);
         await db.SaveChangesAsync(ct); // a perna antes do item que aponta para ela (FK transacao_id)
@@ -314,6 +317,9 @@ internal sealed class AConferir(LancamentosDbContext db, IUsuarioAtual atual, IC
                 .ToListAsync(ct))
             .Where(t => !usadas.Contains(t.Id)).OrderByDescending(t => t.Data).FirstOrDefault();
         if (jaNoGrupo is null) return new ResultadoDeLancamento.Recusado(TituloSemDebitoDoAporte, 409);
+        // A aplicação nova prova que esse dinheiro não está no saldo inicial: a perna do sistema vai, no mínimo, para ele
+        // (antes, um aporte de antes do nascimento resolvido primeiro ficava fora do saldo e virava rendimento; rodada 3, B1).
+        if (jaNoGrupo.Origem == OrigemDaTransacao.Sistema) jaNoGrupo.LevarAoSaldoInicial(grupo.SaldoInicialEm);
         item.VincularLinha(jaNoGrupo.Id);
         return null;
     }
