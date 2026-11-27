@@ -40,7 +40,9 @@ internal sealed class DiferencaDoGrupo(LancamentosDbContext db, IUsuarioAtual at
             else if (diferenca != 0)
             {
                 var vezes = await db.ItensAConferir.CountAsync(i => i.ContaId == grupoId && i.Tipo == TipoDeItemAConferir.DiferencaDoGrupo, ct);
-                db.ItensAConferir.Add(ItemAConferir.CriarDiferencaDoGrupo(casalId, grupoId, vezes + 1, diferenca, valorNoBanco, dia));
+                var primeiro = !await db.ItensAConferir.AnyAsync(i => i.ContaId == grupoId && i.Tipo == TipoDeItemAConferir.DiferencaDoGrupo
+                    && i.Estado == "RESOLVIDO" && i.Resolucao != ResolucaoDoItem.Ciente, ct);
+                db.ItensAConferir.Add(ItemAConferir.CriarDiferencaDoGrupo(casalId, grupoId, vezes + 1, primeiro, diferenca, valorNoBanco, dia));
             }
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);

@@ -51,7 +51,7 @@ internal sealed class ItemAConferir : Entidade, ICasalScoped
     public string? Resolucao { get; private set; }
     /// <summary>Só na diferença do grupo: o valor no banco (só ACTIVE) da última leitura (D25).</summary>
     public long? ValorBancoCentavos { get; private set; }
-    /// <summary>Só na diferença do grupo: o primeiro item do grupo, o único que oferece "ajustar o saldo inicial" (D25).</summary>
+    /// <summary>Só na diferença do grupo: nenhum item do grupo resolvido com opção diferente de "Ciente" (WR-022); oferece "ajustar o saldo inicial" (D25).</summary>
     public bool PrimeiroDoGrupo { get; private set; }
 
     private ItemAConferir() { }
@@ -61,12 +61,15 @@ internal sealed class ItemAConferir : Entidade, ICasalScoped
     public static ItemAConferir Criar(Guid casalId, string tipo, string chave, Guid contaId, Guid? transacaoId, long valorCentavos, DateOnly data) =>
         new() { CasalId = casalId, Tipo = tipo, Chave = chave, ContaId = contaId, TransacaoId = transacaoId, ValorCentavos = valorCentavos, Data = data };
 
-    /// <summary>A diferença do grupo (D25): chave diferenca:&lt;conta&gt;:&lt;n&gt;; o primeiro do grupo é o n = 1.</summary>
-    public static ItemAConferir CriarDiferencaDoGrupo(Guid casalId, Guid grupoId, int vez, long diferenca, long valorNoBanco, DateOnly dia) =>
+    /// <summary>
+    /// A diferença do grupo (D25): chave diferenca:&lt;conta&gt;:&lt;n&gt;. "primeiro" é quando nenhum item do grupo foi resolvido com
+    /// opção diferente de "Ciente" (WR-022): o "Ciente" de grupo indisponível não consome o "ajustar o saldo inicial".
+    /// </summary>
+    public static ItemAConferir CriarDiferencaDoGrupo(Guid casalId, Guid grupoId, int vez, bool primeiro, long diferenca, long valorNoBanco, DateOnly dia) =>
         new()
         {
             CasalId = casalId, Tipo = TipoDeItemAConferir.DiferencaDoGrupo, Chave = ChaveDiferenca(grupoId, vez), ContaId = grupoId,
-            ValorCentavos = diferenca, ValorBancoCentavos = valorNoBanco, Data = dia, PrimeiroDoGrupo = vez == 1,
+            ValorCentavos = diferenca, ValorBancoCentavos = valorNoBanco, Data = dia, PrimeiroDoGrupo = primeiro,
         };
 
     /// <summary>A diferença aberta acompanha a última leitura (valor no banco, diferença e dia) ou o recálculo depois de uma ação.</summary>

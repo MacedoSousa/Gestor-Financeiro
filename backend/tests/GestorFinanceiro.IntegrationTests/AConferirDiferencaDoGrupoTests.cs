@@ -447,6 +447,28 @@ public partial class AConferirTests
     }
 
     /// <summary>
+    /// WR-022 (nota 3, decisão da equipe): "Ciente" num item de grupo indisponível não consome o "ajustar o saldo inicial".
+    /// Arquivar, Ciente no primeiro item, desarquivar: o próximo item do grupo ainda oferece o ajuste.
+    /// </summary>
+    [Fact]
+    public async Task Ciente_em_grupo_arquivado_nao_consome_o_ajustar_do_proximo_item()
+    {
+        await using var c = await IniciarAsync();
+        await ConferirGrupoAsync(c, 1_010_000);
+        var primeiro = (await ItemDoGrupoAsync(c)).GetProperty("id").GetGuid();
+        await EscalarAsync<int>(c.Banco, $"UPDATE contas.contas SET arquivada = true WHERE id = '{c.Grupo}' RETURNING 1");
+        Assert.Equal(HttpStatusCode.NoContent, (await ResolverDiferencaAsync(c, primeiro, new { opcao = "CIENTE" })).StatusCode);
+        await EscalarAsync<int>(c.Banco, $"UPDATE contas.contas SET arquivada = false WHERE id = '{c.Grupo}' RETURNING 1");
+
+        await ConferirGrupoAsync(c, 1_020_000);
+        var segundo = await ItemDoGrupoAsync(c);
+        Assert.Contains("AJUSTAR_SALDO_INICIAL", Opcoes(segundo));
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await ResolverDiferencaAsync(c, segundo.GetProperty("id").GetGuid(), new { opcao = "AJUSTAR_SALDO_INICIAL" })).StatusCode);
+        Assert.Equal(1_020_000, await EscalarAsync<long>(c.Banco, $"SELECT saldo_inicial_centavos FROM contas.contas WHERE id = '{c.Grupo}'"));
+    }
+
+    /// <summary>
     /// Testador do E6b pela D25, Importante 3: o aporte ou resgate de antes do saldo inicial do grupo já está nele; parear com
     /// ele não mudaria a diferença. Ele não é oferecido, e pedir dá 400.
     /// </summary>
