@@ -7,7 +7,9 @@ import { hojeIso, useCategorias, useExtrato, type FiltroDoExtrato, type Lancamen
 import { useARevisar } from "../api/revisao";
 import { formatarReais } from "../lib/dinheiro";
 import { contasParaLancar, edicaoEmContaLigada } from "../lib/lancamentos";
-import { nomeDoMes, somarMeses } from "../lib/mes";
+import { agruparPorDia, nomeDoMes, rotuloDoDia, somarMeses } from "../lib/mes";
+import { pessoaDe } from "../lib/pessoas";
+import { Pessoa } from "../componentes/Pessoa";
 import { EditarLancamento } from "./lancamentos/EditarLancamento";
 import { LancamentoRapido } from "./lancamentos/LancamentoRapido";
 
@@ -20,36 +22,32 @@ const ORIGENS: Record<string, { rotulo: string; classe: string }> = {
   SISTEMA: { rotulo: "Sistema", classe: "selo-manual" },
 };
 
-const diaEMes = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
-
 function Valor({ l }: { l: Lancamento }) {
   const centavos = n(l.valorCentavos);
   const sinal = centavos < 0 ? "−" : "+";
   const classe = l.natureza === "TRANSFERENCIA" ? "valor-neutro" : centavos > 0 ? "valor-positivo" : "";
   return (
-    <td className={`num celula-valor ${classe}`}>
-      {sinal}
-      {formatarReais(Math.abs(centavos))}
-    </td>
+    <span className={`linha-valor num ${classe}`}>
+      {sinal} {formatarReais(Math.abs(centavos))}
+    </span>
   );
 }
 
 function Categoria({ l }: { l: Lancamento }) {
-  if (l.natureza === "TRANSFERENCIA") return <td className="texto-fraco">Transferência</td>;
+  if (l.natureza === "TRANSFERENCIA") return <span className="pilula-cat">Transferência</span>;
   // Veio do banco e o casal ainda não conferiu: fora do orçamento até revisar (D14).
   if (l.revisao === "A_REVISAR")
     return (
-      <td>
-        <span className="tom-alerta sem-quebra">A revisar</span>
-        {l.categoria && <span className="texto-fraco"> · {l.categoria.nome}?</span>}
-      </td>
+      <span className="pilula-cat revisar">
+        A revisar{l.categoria && <> · {l.categoria.nome}?</>}
+      </span>
     );
-  if (!l.categoria) return <td className="texto-fraco">—</td>;
+  if (!l.categoria) return <span className="pilula-cat">Sem categoria</span>;
   return (
-    <td className="texto-2">
+    <span className="pilula-cat">
       {l.categoria.nome}
-      {l.categoria.arquivada && <span className="texto-fraco"> (arquivada)</span>}
-    </td>
+      {l.categoria.arquivada && " (arquivada)"}
+    </span>
   );
 }
 
@@ -75,12 +73,17 @@ export function Lancamentos() {
   const extrato = useExtrato({ mes, titular, origem, q });
   const alternarOrigem = (o: "MANUAL" | "OPEN_FINANCE") => setOrigem((atual) => (atual === o ? undefined : o));
   const total = extrato.data ? n(extrato.data.total) : null;
-  const filtrosDeTitular: ReadonlyArray<{ valor: Titular; rotulo: string }> = [
+  const filtrosDeTitular: ReadonlyArray<{ valor: Titular; rotulo: string; classe?: string }> = [
     { valor: undefined, rotulo: "Todos" },
-    { valor: "eu", rotulo: eu.data?.apelido ?? "Eu" },
-    { valor: "conjuge", rotulo: eu.data?.apelidoDoConjuge || "Cônjuge" },
-    { valor: "conjunta", rotulo: "Conjunta" },
+    { valor: "eu", rotulo: eu.data?.apelido ?? "Eu", classe: eu.data ? pessoaDe(eu.data.apelido, eu.data).classe : undefined },
+    {
+      valor: "conjuge",
+      rotulo: eu.data?.apelidoDoConjuge || "Cônjuge",
+      classe: eu.data?.apelidoDoConjuge ? pessoaDe(eu.data.apelidoDoConjuge, eu.data).classe : undefined,
+    },
+    { valor: "conjunta", rotulo: "Conjunta", classe: "conjunta" },
   ];
+  const hoje = hojeIso();
 
   return (
     <>
@@ -103,6 +106,7 @@ export function Lancamentos() {
         <div className="filtros" role="group" aria-label="Filtros">
           {filtrosDeTitular.map((f) => (
             <button key={f.rotulo} type="button" className="filtro" aria-pressed={titular === f.valor} onClick={() => setTitular(f.valor)}>
+              {f.classe && <i className={`ponto-pessoa ${f.classe}`} aria-hidden="true" />}
               {f.rotulo}
             </button>
           ))}
@@ -121,12 +125,12 @@ export function Lancamentos() {
 
       {haARevisar && (
         <p className="faixa-aviso">
-          Há lançamentos do banco a revisar: eles só entram no orçamento depois. <Link to="/lancamentos/revisar">Revisar importados</Link>
+          Há lançamentos do banco a conferir: eles só entram no orçamento depois. <Link to="/lancamentos/revisar">Conferir agora</Link>
         </p>
       )}
 
       <div className="duas-colunas">
-        <section className="cartao-tabela" aria-label="Extrato">
+        <section className="coluna-extrato" aria-label="Extrato">
           <div className="busca">
             <label className="campo-rotulo" htmlFor="busca-extrato">
               Buscar no mês
@@ -146,54 +150,41 @@ export function Lancamentos() {
               {extrato.error.message}
             </p>
           )}
-          <div className="rolagem-x">
-            <table className="tabela">
-              <thead>
-                <tr>
-                  <th scope="col">Data</th>
-                  <th scope="col">Descrição</th>
-                  <th scope="col">Categoria</th>
-                  <th scope="col">Quem</th>
-                  <th scope="col">Origem</th>
-                  <th scope="col" className="celula-valor">
-                    Valor
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {extrato.data?.lancamentos.map((l) => {
-                  const origem = ORIGENS[l.origem] ?? { rotulo: l.origem, classe: "selo-manual" };
-                  return (
-                    <tr key={l.id} className="linha-clicavel" onClick={() => setEditando(l)}>
-                      <td className="num texto-suave">{diaEMes(l.data)}</td>
-                      <td>
-                        <button type="button" className="botao-linha" onClick={(e) => (e.stopPropagation(), setEditando(l))}>
-                          {l.descricao}
-                        </button>
-                        {l.confirmacao === "A_CONFIRMAR" && (
-                          <span className="selo selo-a-confirmar" title="Pendente no banco: pode mudar ou sumir até ser lançada.">
-                            a confirmar
+          <div className="extrato">
+            {extrato.data &&
+              agruparPorDia(extrato.data.lancamentos).map((g) => (
+                <section key={g.data} className="dia" aria-label={rotuloDoDia(g.data, hoje)}>
+                  <h2 className="dia-cab">{rotuloDoDia(g.data, hoje)}</h2>
+                  <ul className="lista-dia">
+                    {g.itens.map((l) => {
+                      const origem = ORIGENS[l.origem] ?? { rotulo: l.origem, classe: "selo-manual" };
+                      return (
+                        <li key={l.id} className={`linha-lista linha-extrato${l.revisao === "A_REVISAR" ? " pendente" : ""}`}>
+                          <Pessoa quem={l.quem} />
+                          <span className="linha-desc">
+                            <button type="button" className="botao-linha" onClick={() => setEditando(l)}>
+                              {l.descricao}
+                            </button>
+                            <small>
+                              {l.conta.apelido}
+                              {l.parcela != null && ` · parcela ${l.parcela}/${l.parcelas}`}
+                              {" · "}
+                              <span className={`selo ${origem.classe}`}>{origem.rotulo}</span>
+                              {l.confirmacao === "A_CONFIRMAR" && (
+                                <span className="selo selo-a-confirmar" title="Pendente no banco: pode mudar ou sumir até ser lançada.">
+                                  a confirmar
+                                </span>
+                              )}
+                            </small>
                           </span>
-                        )}
-                        {l.parcela != null && (
-                          <span className="texto-fraco nota-linha">
-                            {" "}
-                            parcela {l.parcela}/{l.parcelas}
-                          </span>
-                        )}
-                        <span className="texto-fraco nota-linha"> · {l.conta.apelido}</span>
-                      </td>
-                      <Categoria l={l} />
-                      <td>{l.quem}</td>
-                      <td>
-                        <span className={`selo ${origem.classe}`}>{origem.rotulo}</span>
-                      </td>
-                      <Valor l={l} />
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                          <Categoria l={l} />
+                          <Valor l={l} />
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              ))}
             {extrato.data && extrato.data.lancamentos.length === 0 && (
               <p className="cartao-nota margem">{q ? "Nada encontrado neste mês." : "Nenhum lançamento neste mês."}</p>
             )}

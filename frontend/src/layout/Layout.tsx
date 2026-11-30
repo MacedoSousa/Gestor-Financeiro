@@ -4,6 +4,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useEstadoDoCadastro } from "../api/cadastro";
 import { sair, useEu } from "../api/autenticacao";
+import { Pessoa } from "../componentes/Pessoa";
+import { SeletorDeTema } from "../componentes/SeletorDeTema";
 
 const icone = (filhos: ReactNode) => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
@@ -25,6 +27,7 @@ const itens = [
     ),
   },
   { para: "/lancamentos", rotulo: "Lançamentos", icone: icone(<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />) },
+  { para: "/lancamentos/revisar", rotulo: "A conferir", icone: icone(<path d="M20 6 9 17l-5-5" />) },
   {
     para: "/orcamento",
     rotulo: "Orçamento",
@@ -100,6 +103,9 @@ export function Layout() {
   const consultas = useQueryClient();
   const [saindo, setSaindo] = useState(false);
   const [erroAoSair, setErroAoSair] = useState(false);
+  // Celular: "Mais" abre a navegação completa por cima da tela.
+  const [menuAberto, setMenuAberto] = useState(false);
+  const fecharMenu = () => setMenuAberto(false);
 
   async function aoSair() {
     setSaindo(true);
@@ -144,41 +150,44 @@ export function Layout() {
     );
 
   return (
-    <div className="casca">
-      <aside className="lateral">
+    <div className={`casca${menuAberto ? " menu-aberto" : ""}`}>
+      <aside className="lateral" id="navegacao-completa">
         <div className="marca">
-          <div className="marca-icone" aria-hidden="true">
-            GF
-          </div>
-          <div>
-            <div style={{ fontWeight: 600, fontSize: 15 }}>Gestor Financeiro</div>
-            <div className="subtitulo">Família</div>
+          <div className="marca-nome">Gestor Financeiro</div>
+          <div className="subtitulo">
+            {eu.data.apelido}
+            {eu.data.apelidoDoConjuge ? ` e ${eu.data.apelidoDoConjuge}` : ""}
           </div>
         </div>
         <nav className="nav" aria-label="Principal">
           {itens.map((item) => (
-            <NavLink key={item.para} to={item.para} end={item.para === "/"}>
+            <NavLink key={item.para} to={item.para} end={item.para === "/" || item.para === "/lancamentos"} onClick={fecharMenu}>
               {item.icone}
               {item.rotulo}
             </NavLink>
           ))}
         </nav>
         <nav className="nav" aria-label="Sistema">
-          <span className="nav-secao">Sistema</span>
+          <span className="nav-secao">Configurar</span>
           {itensSistema.map((item) => (
-            <NavLink key={item.para} to={item.para}>
+            <NavLink key={item.para} to={item.para} onClick={fecharMenu}>
               {item.icone}
               {item.rotulo}
             </NavLink>
           ))}
         </nav>
         <div className="lateral-rodape">
+          <SeletorDeTema />
           {erroAoSair && (
             <p role="alert" className="alerta-form">
               Não foi possível sair. Tente de novo.
             </p>
           )}
-          <span className="subtitulo">{eu.data.apelido}</span>
+          <div className="casal">
+            <Pessoa quem={eu.data.apelido} />
+            {eu.data.apelidoDoConjuge && <Pessoa quem={eu.data.apelidoDoConjuge} />}
+            <span>{eu.data.apelido} entrou</span>
+          </div>
           <button type="button" className="botao-secundario" onClick={() => void aoSair()} disabled={saindo}>
             Sair
           </button>
@@ -187,6 +196,20 @@ export function Layout() {
       <main className="conteudo">
         <Outlet />
       </main>
+      <nav className="barra-inferior" aria-label="Atalhos">
+        <NavLink to="/" end onClick={fecharMenu}>
+          <span aria-hidden="true">◐</span>Início
+        </NavLink>
+        <NavLink to="/lancamentos" end onClick={fecharMenu}>
+          <span aria-hidden="true">≡</span>Lançamentos
+        </NavLink>
+        <NavLink to="/lancamentos/revisar" onClick={fecharMenu}>
+          <span aria-hidden="true">✓</span>Conferir
+        </NavLink>
+        <button type="button" aria-expanded={menuAberto} aria-controls="navegacao-completa" onClick={() => setMenuAberto((a) => !a)}>
+          <span aria-hidden="true">⋯</span>Mais
+        </button>
+      </nav>
     </div>
   );
 }

@@ -1,15 +1,14 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { n } from "../../api/formulario";
-import type { AindaDaParaGastar, Secao, VisaoGeral } from "../../api/painel";
-import { formatarReais, formatarReaisInteiros } from "../../lib/dinheiro";
+import type { Secao, VisaoGeral } from "../../api/painel";
+import { formatarReais } from "../../lib/dinheiro";
 import { ErroDeSecao } from "./Secao";
 
 type Props = { visao: VisaoGeral; tentando: boolean; aoTentarDeNovo: () => void; notaDosInvestimentos?: string | null };
 
 type Conteudo = { valor: ReactNode; nota: ReactNode; tom?: "alerta" | "positivo"; alerta?: ReactNode };
 
-const diaEMes = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 const percentual = (v: number) => new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }).format(v);
 
 function Cartao<T>({
@@ -48,54 +47,10 @@ function Cartao<T>({
   );
 }
 
-/** Conteúdo do cartão "Ainda dá para gastar"; a fatura vencida entra como alerta à parte, em qualquer situação. */
-function conteudoDoGastar(d: AindaDaParaGastar): Conteudo {
-  const restante = d.restanteCentavos == null ? null : n(d.restanteCentavos);
-  if (d.situacao === "SEM_TETO")
-    return {
-      valor: "—",
-      nota: (
-        <>
-          Sem teto de gastos neste mês. <Link to="/orcamento">Definir tetos</Link>
-        </>
-      ),
-    };
-  if (d.situacao === "PASSOU")
-    return { valor: formatarReais(restante ?? 0), nota: `Passou ${formatarReais(Math.abs(restante ?? 0))} do teto`, tom: "alerta" };
-  if (d.situacao === "ESGOTADO") return { valor: formatarReais(0), nota: "Teto atingido" };
-  return {
-    valor: formatarReais(restante ?? 0),
-    nota: (
-      <>
-        {d.porDiaCentavos != null && (
-          <>
-            ≈ <span className="num">{formatarReaisInteiros(n(d.porDiaCentavos))}</span> por dia até {diaEMes(d.fimDoMes)}
-          </>
-        )}
-        {d.percentualUsado != null && <> · {n(d.percentualUsado)}% do teto usado</>}
-      </>
-    ),
-  };
-}
-
 export function CartoesDoTopo({ visao, tentando, aoTentarDeNovo, notaDosInvestimentos }: Props) {
   const base = { tentando, aoTentarDeNovo };
   return (
-    <section className="grade-kpi" aria-label="Resumo do mês">
-      <Cartao rotulo="Ainda dá para gastar" destaque secao={visao.aindaDaParaGastar} {...base}>
-        {(d) => {
-          const vencida = d.faturaVencidaCentavos == null ? 0 : n(d.faturaVencidaCentavos);
-          return {
-            ...conteudoDoGastar(d),
-            alerta: vencida > 0 && (
-              <>
-                Há fatura vencida: <span className="num">{formatarReais(vencida)}</span>
-              </>
-            ),
-          };
-        }}
-      </Cartao>
-
+    <section className="grade-kpi" aria-label="Saldos, aportes e patrimônio">
       <Cartao rotulo="Saldo das contas" secao={visao.saldoDasContas} {...base}>
         {(d) => ({
           valor: formatarReais(n(d.totalCentavos)),
@@ -152,7 +107,7 @@ export function CartoesDoTopo({ visao, tentando, aoTentarDeNovo, notaDosInvestim
               <>
                 {variacao !== null && (
                   <span className={variacao < 0 ? "tom-alerta" : variacao > 0 ? "tom-positivo" : ""}>
-                    <span aria-hidden="true">{variacao < 0 ? "▼" : "▲"}</span>
+                    <span aria-hidden="true">{variacao < 0 ? "−" : "+"}</span>
                     <span className="sr-only">{variacao < 0 ? "Queda de " : "Alta de "}</span> <span className="num">{formatarReais(Math.abs(variacao))}</span> no mês
                     {pct !== null && <span className="num"> ({percentual(pct)}%)</span>}
                     <br />

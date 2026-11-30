@@ -5,12 +5,17 @@ import { BrowserRouter } from "react-router";
 import "@fontsource/geist-sans/400.css";
 import "@fontsource/geist-sans/500.css";
 import "@fontsource/geist-sans/600.css";
-import "@fontsource/geist-mono/500.css";
-import "@fontsource/geist-mono/600.css";
+import "@fontsource/geist-sans/700.css";
+import "@fontsource/geist-sans/800.css";
 import "./styles/tokens.css";
 import "./styles/app.css";
+import "./styles/direcao-a.css";
 import { App } from "./App";
 import { ErroDeApi } from "./api/autenticacao";
+import { aplicarTema, armazemDoNavegador, lerTema } from "./lib/tema";
+
+// Tema salvo no aparelho antes do primeiro desenho, para não piscar o padrão.
+aplicarTema(lerTema(armazemDoNavegador()), document.documentElement);
 
 const consultas: QueryClient = new QueryClient({
   // 401 em qualquer consulta logada: a sessão acabou. Invalida ["eu"] e o Layout leva a /entrar (uma vez).
