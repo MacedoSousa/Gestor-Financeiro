@@ -76,12 +76,12 @@ a {
 }
 
 .nav a:hover {
-  background: #141b25;
+  background: var(--cat);
   color: var(--texto);
 }
 
 .nav a.active {
-  background: #12262a;
+  background: var(--tinta);
   color: var(--texto);
 }
 
@@ -103,7 +103,7 @@ a {
 
 .subtitulo {
   color: var(--texto-suave);
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .grade-kpi {
@@ -128,13 +128,13 @@ a {
 }
 
 .cartao-rotulo {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--texto-suave);
   font-weight: 500;
 }
 
 .cartao.destaque .cartao-rotulo {
-  color: #99f6e4;
+  color: var(--tinta-2);
 }
 
 .cartao-valor {
@@ -144,7 +144,7 @@ a {
 }
 
 .cartao-nota {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--texto-suave);
 }
 
@@ -152,7 +152,7 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .ponto {
@@ -183,7 +183,7 @@ a {
   margin-top: 1px;
   flex: none;
   /* Círculo do rádio nativo no tema escuro: borda clara o bastante sobre o cartão (1.4.11). */
-  color-scheme: dark;
+  color-scheme: inherit;
 }
 
 .opcao-slot:has(input:disabled) > span:first-of-type {
@@ -193,7 +193,7 @@ a {
 /* Título e confirmação que recebem o foco por código: mesmo anel dos controles. */
 .cartao-rotulo[tabindex="-1"]:focus-visible,
 .confirmacao[tabindex="-1"]:focus-visible {
-  outline: 2px solid var(--destaque-claro);
+  outline: 2px solid var(--foco);
   outline-offset: 2px;
 }
 
@@ -226,14 +226,14 @@ a {
 }
 
 .campo-rotulo {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--texto-2);
   font-weight: 500;
 }
 
 .campo-erro {
   color: var(--negativo);
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .entrada {
@@ -248,7 +248,7 @@ a {
 }
 
 .entrada:focus-visible {
-  outline: 2px solid var(--destaque);
+  outline: 2px solid var(--foco);
   outline-offset: 1px;
 }
 
@@ -287,7 +287,7 @@ a {
 .botao-primario:focus-visible,
 .botao-secundario:focus-visible,
 .campo-check input:focus-visible {
-  outline: 2px solid var(--destaque-claro);
+  outline: 2px solid var(--foco);
   outline-offset: 2px;
 }
 
@@ -375,7 +375,7 @@ a {
 }
 
 .botao-link:focus-visible {
-  outline: 2px solid var(--destaque-claro);
+  outline: 2px solid var(--foco);
   outline-offset: 2px;
 }
 
@@ -394,7 +394,7 @@ a {
 
 .nav-secao {
   padding: 0 12px 6px;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--texto-fraco);
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -488,7 +488,7 @@ a {
 }
 
 .dialogo::backdrop {
-  background: rgb(0 0 0 / 0.6);
+  background: var(--veu);
 }
 
 .dialogo-titulo {
@@ -546,14 +546,14 @@ a {
   background: var(--superficie);
   color: var(--texto-2);
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   cursor: pointer;
 }
 
 .filtro[aria-pressed="true"] {
-  border-color: var(--destaque-borda);
-  background: var(--destaque-fundo);
-  color: #99f6e4;
+  border-color: var(--tinta);
+  background: var(--tinta);
+  color: var(--folha);
   font-weight: 500;
 }
 
@@ -626,7 +626,7 @@ a {
   padding: 14px 12px;
   text-align: left;
   color: var(--texto-suave);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 500;
   border-bottom: 1px solid var(--borda);
 }
@@ -656,7 +656,7 @@ a {
 }
 
 .linha-clicavel:hover {
-  background: #141b25;
+  background: var(--cat);
 }
 
 .botao-linha {
@@ -675,12 +675,12 @@ a {
 .segmento:focus-visible,
 .botao-icone:focus-visible,
 .botao-perigo:focus-visible {
-  outline: 2px solid var(--destaque-claro);
+  outline: 2px solid var(--foco);
   outline-offset: 2px;
 }
 
 .nota-linha {
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .texto-2 {
@@ -704,25 +704,25 @@ a {
 }
 
 .selo {
-  font-size: 12px;
+  font-size: 14px;
   padding: 3px 8px;
   border-radius: 999px;
   white-space: nowrap;
 }
 
 .selo-manual {
-  background: #1f2430;
-  color: var(--texto-2);
+  background: var(--cat);
+  color: var(--tinta);
 }
 
 .selo-open-finance {
-  background: #10223a;
-  color: #93c5fd;
+  background: var(--cat);
+  color: var(--tinta);
 }
 
 .selo-whatsapp {
-  background: #0e2a1c;
-  color: #6ee7b7;
+  background: var(--cat);
+  color: var(--entra);
 }
 
 .margem {
@@ -746,7 +746,7 @@ a {
   background: none;
   color: var(--texto-suave);
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   cursor: pointer;
 }
 
@@ -908,19 +908,19 @@ select.entrada {
 }
 
 .fatia-investir {
-  background: #2dd4bf;
+  background: var(--entra);
 }
 
 .fatia-gastos {
-  background: #60a5fa;
+  background: var(--pessoa-a);
 }
 
 .fatia-dividas {
-  background: #f59e0b;
+  background: var(--alerta);
 }
 
 .fatia-folga {
-  background: #5b6878; /* 3,17:1 sobre o cartão #111720 (mínimo 3:1 para elemento gráfico) */
+  background: var(--linha-forte); /* >= 3:1 sobre a folha nos três temas (elemento gráfico) */
 }
 
 .legenda-divisao {
@@ -983,7 +983,7 @@ select.entrada {
 .grupo-linha th {
   padding: 16px 20px 8px;
   color: var(--texto-2);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   text-align: left;
 }
@@ -1019,7 +1019,7 @@ select.entrada {
   display: block;
   min-height: 16px;
   margin-top: 4px;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .coluna-uso {
@@ -1035,7 +1035,7 @@ select.entrada {
 .uso-trilho {
   height: 8px;
   border-radius: 999px;
-  background: #1a232e;
+  background: var(--linha);
 }
 
 .uso-barra {
@@ -1115,7 +1115,7 @@ select.entrada {
   flex: 1;
   height: 12px;
   border-radius: 999px;
-  background: #1a232e;
+  background: var(--linha);
   overflow: hidden;
 }
 
@@ -1126,7 +1126,7 @@ select.entrada {
 }
 
 .progresso-texto {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--texto-2);
   min-width: 4ch;
   text-align: right;
@@ -1137,7 +1137,7 @@ select.entrada {
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 4px 12px;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--texto-suave);
 }
 
@@ -1146,7 +1146,7 @@ select.entrada {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--texto-2);
 }
 
@@ -1181,7 +1181,7 @@ select.entrada {
   width: 44px;
   height: 44px;
   border-radius: 10px;
-  border: 1px solid #2a3646;
+  border: 1px solid var(--linha-forte);
   background: var(--superficie);
   color: var(--texto);
   font: inherit;
@@ -1190,12 +1190,12 @@ select.entrada {
 }
 
 .botao-passo:focus-visible {
-  outline: 2px solid var(--destaque-claro);
+  outline: 2px solid var(--foco);
   outline-offset: 2px;
 }
 
 .simulador-meses {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--texto-2);
 }
 
@@ -1207,7 +1207,7 @@ select.entrada {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--texto-2);
 }
 
@@ -1231,7 +1231,7 @@ select.entrada {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .meta-contas-lista li {
@@ -1321,7 +1321,7 @@ select.entrada {
   border-radius: var(--raio-sm);
   background: var(--alerta-fundo);
   color: var(--alerta);
-  font-size: 13px;
+  font-size: 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1334,7 +1334,7 @@ select.entrada {
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--texto-suave);
 }
 
@@ -1392,7 +1392,7 @@ select.entrada {
 
 .grafico-rotulo {
   fill: var(--texto-suave);
-  font-size: 11px;
+  font-size: 14px;
 }
 
 .valores-por-mes .tabela {
@@ -1401,7 +1401,7 @@ select.entrada {
 
 .valores-por-mes summary {
   cursor: pointer;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--destaque-claro);
 }
 
@@ -1421,14 +1421,14 @@ select.entrada {
   border-radius: 50%;
   background: var(--superficie-2);
   color: var(--texto-2);
-  font-size: 11px;
+  font-size: 14px;
   font-weight: 600;
 }
 
 /* Nascimento das contas ligadas (Conexões → banco) */
 .link-voltar {
   align-self: flex-start;
-  font-size: 13px;
+  font-size: 14px;
   text-decoration: none;
 }
 
@@ -1439,7 +1439,7 @@ select.entrada {
 /* Links de texto da tela: o mesmo anel de foco dos botões. */
 .link-voltar:focus-visible,
 .cartao-nota a:focus-visible {
-  outline: 2px solid var(--destaque-claro);
+  outline: 2px solid var(--foco);
   outline-offset: 2px;
   border-radius: 4px;
 }
@@ -1475,7 +1475,7 @@ select.entrada {
 }
 
 .opcoes-acao input {
-  color-scheme: dark;
+  color-scheme: inherit;
 }
 
 .grade-dias {
@@ -1506,7 +1506,7 @@ select.entrada {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 /* Extrato: pendente no banco (A_CONFIRMAR). Âmbar suave, sem competir com o destaque verde-água. */
@@ -1541,6 +1541,6 @@ select.entrada {
 }
 
 .cartao-titulo[tabindex="-1"]:focus-visible {
-  outline: 2px solid var(--destaque-claro);
+  outline: 2px solid var(--foco);
   outline-offset: 2px;
 }

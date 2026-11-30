@@ -1,33 +1,167 @@
-/* Tokens do tema "escuro fintech" — os mesmos das telas no canvas de design. */
+/*
+ * Tokens da direção A ("Régua do mês", WR-042). Três temas pelos mesmos nomes:
+ * - nogueira (padrão): nogueira, areia e oliva;
+ * - cafe: café com creme e terracota;
+ * - chocolate (escuro): chocolate e caramelo.
+ * O tema vem de `data-tema` no <html> (escolha salva no aparelho, src/lib/tema.ts). Sem escolha,
+ * `prefers-color-scheme: dark` usa o chocolate. Contraste AA (texto >= 4,5:1, borda de controle >= 3:1) nos três.
+ */
+:root,
+:root[data-tema="nogueira"] {
+  color-scheme: light;
+  --papel: #e8decb;
+  --folha: #f5efe3;
+  --tinta: #33241a;
+  --tinta-2: #62503f;
+  --linha: #cdbda2;
+  --linha-forte: #8c7a63;
+  --pessoa-a: #2c5a73;
+  --pessoa-b: #8a3a26;
+  --conjunta: #b9a84e;
+  --entra: #2f6b4a;
+  --alerta: #7e4a0e;
+  --alerta-fundo: #f0d9ae;
+  --alerta-borda: #d7b37a;
+  --perigo: #962a1e;
+  --sobre: #ffffff;
+  --sobre-conj: #33241a;
+  --sobre-alerta: #ffffff;
+  --cat: #ddd0b8;
+  --grade: #33241a14;
+  --veu: rgb(51 36 26 / 0.45);
+  --foco: #2c5a73;
+}
+
+:root[data-tema="cafe"] {
+  color-scheme: light;
+  --papel: #f3ebdf;
+  --folha: #fbf7f0;
+  --tinta: #2e1f17;
+  --tinta-2: #6b5444;
+  --linha: #ddcdb9;
+  --linha-forte: #8f7764;
+  --pessoa-a: #2f5f8a;
+  --pessoa-b: #b4532a;
+  --conjunta: #c99a3b;
+  --entra: #2d6a4f;
+  --alerta: #8e3f12;
+  --alerta-fundo: #f6dcc4;
+  --alerta-borda: #e3b38e;
+  --perigo: #9e2b1d;
+  --sobre: #ffffff;
+  --sobre-conj: #2e1f17;
+  --sobre-alerta: #ffffff;
+  --cat: #eadfcf;
+  --grade: #2e1f1714;
+  --veu: rgb(46 31 23 / 0.45);
+  --foco: #2f5f8a;
+}
+
+:root[data-tema="chocolate"] {
+  color-scheme: dark;
+  --papel: #231812;
+  --folha: #2f2219;
+  --tinta: #f4e7d7;
+  --tinta-2: #c8b29b;
+  --linha: #4a372a;
+  --linha-forte: #8a7059;
+  --pessoa-a: #8eb8e6;
+  --pessoa-b: #e39a55;
+  --conjunta: #e8d58a;
+  --entra: #9fd3ae;
+  --alerta: #f0b866;
+  --alerta-fundo: #45301a;
+  --alerta-borda: #6e4e28;
+  --perigo: #ff9c8a;
+  --sobre: #231812;
+  --sobre-conj: #231812;
+  --sobre-alerta: #231812;
+  --cat: #3b2b20;
+  --grade: #f4e7d71a;
+  --veu: rgb(0 0 0 / 0.6);
+  --foco: #8eb8e6;
+}
+
+/* Sem escolha no aparelho: o sistema escuro usa o chocolate (mesmos valores do bloco acima). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-tema]) {
+    color-scheme: dark;
+    --papel: #231812;
+    --folha: #2f2219;
+    --tinta: #f4e7d7;
+    --tinta-2: #c8b29b;
+    --linha: #4a372a;
+    --linha-forte: #8a7059;
+    --pessoa-a: #8eb8e6;
+    --pessoa-b: #e39a55;
+    --conjunta: #e8d58a;
+    --entra: #9fd3ae;
+    --alerta: #f0b866;
+    --alerta-fundo: #45301a;
+    --alerta-borda: #6e4e28;
+    --perigo: #ff9c8a;
+    --sobre: #231812;
+    --sobre-conj: #231812;
+    --sobre-alerta: #231812;
+    --cat: #3b2b20;
+    --grade: #f4e7d71a;
+    --veu: rgb(0 0 0 / 0.6);
+    --foco: #8eb8e6;
+  }
+}
+
+/* Tipografia, espaçamento, raios e movimento: iguais nos três temas. */
 :root {
-  --fundo: #0b0f14;
-  --lateral: #0d1218;
-  --superficie: #111720;
-  --superficie-2: #161e29;
-  --borda: #1f2935;
-  --divisor: #18212c;
+  /* Geist Sans já vem empacotada (a CSP só aceita a própria origem). Bricolage e Figtree do mockup pedem dependência nova. */
+  --f-display: "Geist Sans", "Liberation Sans", system-ui, sans-serif;
+  --f-texto: "Geist Sans", "Liberation Sans", system-ui, sans-serif;
+  --t-corpo: 17px;
+  --t-nota: 15px;
+  --t-menor: 14px;
+  --t-frase: clamp(34px, 5.2vw, 64px);
+  --t-titulo: clamp(34px, 4.4vw, 52px);
 
-  --texto: #e6edf3;
-  --texto-2: #c9d3df;
-  --texto-suave: #9aa7b8;
-  --texto-fraco: #7d8a9b;
+  --e-1: 4px;
+  --e-2: 8px;
+  --e-3: 12px;
+  --e-4: 16px;
+  --e-5: 20px;
+  --e-6: 28px;
+  --e-7: 44px;
+  --e-8: 56px;
 
-  --destaque: #2dd4bf;
-  --destaque-texto: #04211e;
-  --destaque-fundo: #0f2a2a;
-  --destaque-borda: #1d4a45;
-  --destaque-claro: #5eead4;
+  --r-grande: 28px;
+  --r-medio: 20px;
+  --r-peq: 12px;
+  --r-pilula: 999px;
 
-  --positivo: #34d399;
-  --alerta: #fbbf24;
-  --alerta-fundo: #3b2a0a;
-  --negativo: #fb7185;
-  --roxo: #a78bfa;
-  --azul: #60a5fa;
+  --mov-rapido: 120ms;
+  --mov-medio: 200ms;
+  --mov-lento: 320ms;
+  --curva: cubic-bezier(0.2, 0, 0, 1);
 
-  --raio: 16px;
-  --raio-sm: 10px;
-
-  --fonte: "Geist Sans", system-ui, sans-serif;
-  --fonte-num: "Geist Mono", ui-monospace, monospace;
+  /* Nomes antigos apontando para os novos: as telas ainda não redesenhadas herdam o tema. A ação principal é tinta. */
+  --fundo: var(--papel);
+  --lateral: var(--papel);
+  --superficie: var(--folha);
+  --superficie-2: var(--cat);
+  --borda: var(--linha);
+  --divisor: var(--linha);
+  --texto: var(--tinta);
+  --texto-2: var(--tinta);
+  --texto-suave: var(--tinta-2);
+  --texto-fraco: var(--tinta-2);
+  --destaque: var(--tinta);
+  --destaque-texto: var(--folha);
+  --destaque-fundo: var(--folha);
+  --destaque-borda: var(--tinta);
+  --destaque-claro: var(--tinta);
+  --positivo: var(--entra);
+  --negativo: var(--perigo);
+  --roxo: var(--pessoa-b);
+  --azul: var(--pessoa-a);
+  --raio: var(--r-medio);
+  --raio-sm: var(--r-peq);
+  --fonte: var(--f-texto);
+  --fonte-num: var(--f-display);
 }
